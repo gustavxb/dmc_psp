@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/title_screen_psp3001.jpg" alt="Devil May Cry 1 PSP-3001 Title Screen running on real hardware" width="520" />
+  <img src="docs/cover_dmc1.jpg" alt="Devil May Cry 1 PSP-3001 Port Cover" width="640" />
 </p>
 
 <h1 align="center">Devil May Cry 1 — PSP-3001 Port / Engine (C++17)</h1>
@@ -11,6 +11,12 @@
 
 <p align="center">
   Native C++17 / <code>libgu</code> / <code>libgum</code> / <code>pspaudio</code> reimplementation &amp; PS2 asset loader targeting real <strong>PSP-3001 (ARK-4, 333/166 MHz, 64 MB RAM, 2 MB VRAM)</strong>.
+</p>
+
+<p align="center">
+  <img src="docs/title_screen_psp3001.jpg" alt="DMC1 Title Screen on PSP-3001" width="300" />
+  &nbsp;
+  <img src="docs/dante_psp3001.jpg" alt="Real PS2 Dante 3D Model running on PSP-3001" width="300" />
 </p>
 
 ---

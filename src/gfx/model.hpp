@@ -62,6 +62,8 @@ public:
 
     bool is_loaded() const { return vertices_ != nullptr && total_vertices_ > 0; }
     const TexturedVertex* vertices() const { return vertices_; }
+    TexturedVertex* mutable_vertices() { return vertices_; }
+    void flush_vertex_cache() const;
     uint32_t total_vertices() const { return total_vertices_; }
     int submesh_count() const { return submesh_count_; }
     const ModelSubmesh& submesh(int i) const { return submeshes_[i]; }

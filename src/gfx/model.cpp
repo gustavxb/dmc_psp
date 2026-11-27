@@ -143,4 +143,9 @@ const Texture* Model::texture_for_submesh(int submesh_idx) const {
     return &textures_[tidx];
 }
 
+void Model::flush_vertex_cache() const {
+    if (!vertices_ || total_vertices_ == 0) return;
+    sceKernelDcacheWritebackRange(vertices_, static_cast<unsigned int>(sizeof(TexturedVertex) * total_vertices_));
+}
+
 } // namespace dmc

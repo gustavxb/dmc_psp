@@ -10,6 +10,7 @@ build/
 # Extracted copyrighted DMC1 (PS2) game assets (users must extract from their own legal copy)
 assets/**/*.dmcm
 assets/**/*.dmct
+assets/**/*.bin
 assets/**/*.wav
 assets/**/*.png
 assets/**/*.fbx

@@ -277,20 +277,23 @@ def extract_first_dat_audio(dmc_data: str, out_audio_dir: str):
 
 
 def parse_t32_textures(t32_bytes: bytes, out_dir: str, prefix: str, default_cluts=None):
-    """Extrai todas as texturas PSMT8 de um banco .T32 do DMC1 PS2 para .dmct (GU_PSM_T8 swizzled)."""
+    """Extrai todas as texturas PSMT8 de um banco .T32 casando CBP da textura com DBP do CLUT."""
     nt = struct.unpack_from("<I", t32_bytes, 0)[0]
-    # Localiza GIFtags de pixels e CLUTs
     pix_data = bytearray()
-    cluts = []
+    cluts_by_dbp = {}
+    clut_list = []
     off = 0
     while off + 16 <= len(t32_bytes):
         w0, w1, w2, w3 = struct.unpack_from("<4I", t32_bytes, off)
         if w1 == 0x10000000 and w2 == 0x0000000E:
             q = struct.unpack_from("<16I", t32_bytes, off + 16)
+            dbp = q[1] & 0x3FFF
             rrw, rrh = q[8] & 0xFFF, q[9] & 0xFFF
             data_start = off + 0x60
             if rrw == 16 and rrh == 16:
-                cluts.append(unswizzle_ps2_clut256(t32_bytes[data_start : data_start + 1024]))
+                clut = unswizzle_ps2_clut256(t32_bytes[data_start : data_start + 1024])
+                cluts_by_dbp[dbp] = clut
+                clut_list.append(clut)
                 off = data_start + 1024
                 continue
             else:
@@ -300,8 +303,8 @@ def parse_t32_textures(t32_bytes: bytes, out_dir: str, prefix: str, default_clut
                 continue
         off += 16
 
-    if not cluts and default_cluts:
-        cluts = default_cluts
+    if not clut_list and default_cluts:
+        clut_list = default_cluts
 
     tex_files = []
     for i in range(nt):
@@ -312,6 +315,7 @@ def parse_t32_textures(t32_bytes: bytes, out_dir: str, prefix: str, default_clut
         tbp0 = tex0_lo & 0x3FFF
         tw = (tex0_lo >> 26) & 0xF
         th = ((tex0_lo >> 30) & 0x3) | ((tex0_hi & 0x3) << 2)
+        cbp = (tex0_hi >> 5) & 0x3FFF
         w = 1 << tw if 4 <= tw <= 9 else 128
         h = 1 << th if 4 <= th <= 9 else 128
         byte_off = tbp0 * 256
@@ -319,7 +323,12 @@ def parse_t32_textures(t32_bytes: bytes, out_dir: str, prefix: str, default_clut
         if len(chunk) < w * h:
             chunk = chunk + b"\x00" * (w * h - len(chunk))
         linear = unswizzle_ps2_psmt8(chunk, w, h)
-        clut = cluts[min(i, len(cluts) - 1)] if cluts else bytes([255] * 1024)
+        if cbp in cluts_by_dbp:
+            clut = cluts_by_dbp[cbp]
+        elif clut_list:
+            clut = clut_list[min(i, len(clut_list) - 1)]
+        else:
+            clut = bytes([255] * 1024)
         fname = f"{prefix}_t{i:02d}.dmct"
         save_dmct_clut8(os.path.join(out_dir, fname), w, h, linear, clut)
         tex_files.append((fname, w, h))
@@ -372,21 +381,23 @@ def extract_dante(dmc_data: str, out_dir: str):
     with open(os.path.join(dmc_data, "Pld/pl00.pld"), "rb") as f:
         pl = f.read()
 
-    # Extrai as 3 texturas reais do Dante (pl00.pld[08])
+    # Extrai as 3 texturas reais do Dante (pl00.pld[08]) com casamento exato CBP == DBP:
+    # tex[0]+CLUT[0] = rosto/cabelo/maos, tex[1]+CLUT[2] = botas/colete, tex[2]+CLUT[4] = sobretudo vermelho!
     t32 = pl[0x144E60:0x176AC0]
     tex_files = parse_t32_textures(t32, out_dir, "dante")
-    print(f"[DANTE] Extraidas {len(tex_files)} texturas PS2: {tex_files}")
+    print(f"[DANTE] Extraidas {len(tex_files)} texturas PS2 (CBP==DBP): {tex_files}")
 
-    # Extrai malha 3D real do Dante (pl00.pld[00]) — partes do corpo principal (sem swaps duplicados)
     m0 = pl[0x30:0x37B60]
-    # Partes principais do corpo do Dante (exclui swaps de expressoes faciais 1,2,3,5,7 e punhos alternativos 17,18)
-    main_parts = [0, 4, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16]
-    scale = 0.002  # 900 unidades PS2 -> 1.80 m
+    # Inclui todas as partes permanentes (c == 0) incluindo franja/cabelo (parts 3 e 7),
+    # excluindo apenas swaps de expressoes faciais (1,2,5) e punhos alternativos (17,18)
+    main_parts = [0, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    scale = 0.002
 
     buckets = {}
+    bone_buckets = {}
     for p_idx in main_parts:
         a, ptr, c, d = struct.unpack_from("<4I", m0, 8 + p_idx * 16)
-        vc, _ = struct.unpack_from("<HH", m0, ptr)
+        vc, tex_idx = struct.unpack_from("<HH", m0, ptr)
         off_pos, off_nrm, off_uv, off_c4, off_st = struct.unpack_from("<5I", m0, ptr + 4)
 
         verts = []
@@ -395,40 +406,92 @@ def extract_dante(dmc_data: str, out_dir: str):
             nx, ny, nz = struct.unpack_from("<3f", m0, off_nrm + k * 12)
             u16, v16 = struct.unpack_from("<HH", m0, off_uv + k * 4)
             st_w = struct.unpack_from("<H", m0, off_st + k * 2)[0]
-            c4 = struct.unpack_from("<I", m0, off_c4 + k * 4)[0]
+            bone_id = m0[off_c4 + k * 4 + 1] // 4
+            if bone_id == 0:
+                bone_id = 1
             verts.append((
                 u16 / 4096.0, v16 / 4096.0,
                 pack_abgr8888(255, 255, 255, 255),
                 nx, ny, nz,
                 px * scale, py * scale, pz * scale,
                 (st_w & 0x8000) != 0,
-                c4 & 0xFF,
+                bone_id,
             ))
 
-        # Expande triangle strips usando bit 15 (ADC no-kick)
-        strip_len = 0
-        # Mapeia cabeca (part 10) para tex 1/2 e corpo/capa para tex 0
-        tex_idx = 1 if p_idx == 10 else 0
         if tex_idx >= len(tex_files):
             tex_idx = 0
         tname = tex_files[tex_idx][0] if tex_files else ""
         key = (tname, SUBMESH_HAS_TEXTURE if tname else 0)
         if key not in buckets:
             buckets[key] = []
+            bone_buckets[key] = bytearray()
         dst = buckets[key]
+        bdst = bone_buckets[key]
 
         for k in range(vc):
-            if verts[k][9]:  # ADC set -> nao emite triangulo
-                strip_len += 1
+            if verts[k][9]:
                 continue
             if k >= 2:
                 v0, v1, v2 = verts[k - 2][:9], verts[k - 1][:9], verts[k][:9]
-                dst.extend(ensure_cw_winding(v0, v1, v2))
-            strip_len += 1
+                b0, b1, b2 = verts[k - 2][10], verts[k - 1][10], verts[k][10]
+                tri = ensure_cw_winding(v0, v1, v2)
+                if tri[1] is v2:
+                    dst.extend((v0, v2, v1))
+                    bdst.extend((b0, b2, b1))
+                else:
+                    dst.extend((v0, v1, v2))
+                    bdst.extend((b0, b1, b2))
 
     tris, nsub, bmin, bmax = write_dmcm_v2(os.path.join(out_dir, "dante.dmcm"), buckets)
-    print(f"[DANTE] pl00.pld -> assets/dante/dante.dmcm: {tris} tris, {nsub} submeshes, "
+
+    # Salva mapa de bone_id (1 byte por vertice, na mesma ordem exata de dante.dmcm)
+    all_bones = bytearray()
+    for key in buckets:
+        if buckets[key]:
+            all_bones += bone_buckets[key]
+    with open(os.path.join(out_dir, "dante_bones.bin"), "wb") as bf:
+        bf.write(struct.pack("<4sI", b"DMCB", len(all_bones)))
+        bf.write(all_bones)
+
+    print(f"[DANTE] pl00.pld -> dante.dmcm + dante_bones.bin: {tris} tris, {nsub} submeshes, "
           f"bounds Y=[{bmin[1]:.2f}..{bmax[1]:.2f}m]")
+
+    # Extrai Force Edge real de Pld/pw06.pwd!
+    pw_path = os.path.join(dmc_data, "Pld/pw06.pwd")
+    if os.path.exists(pw_path):
+        with open(pw_path, "rb") as f:
+            pw = f.read()
+        sword_tex = parse_t32_textures(pw[0x06740:0x0ED20], out_dir, "sword")
+        wm = pw[0x00020:0x05F70]
+        n_parts = wm[0]
+        sbuckets = {}
+        for i in range(n_parts):
+            a, ptr, c, d = struct.unpack_from("<4I", wm, 8 + i * 16)
+            vc, tid = struct.unpack_from("<HH", wm, ptr)
+            off_pos, off_nrm, off_uv, off_c4, off_st = struct.unpack_from("<5I", wm, ptr + 4)
+            sverts = []
+            for k in range(vc):
+                px, py, pz = struct.unpack_from("<3f", wm, off_pos + k * 12)
+                nx, ny, nz = struct.unpack_from("<3f", wm, off_nrm + k * 12)
+                u16, v16 = struct.unpack_from("<HH", wm, off_uv + k * 4)
+                st_w = struct.unpack_from("<H", wm, off_st + k * 2)[0]
+                sverts.append((
+                    u16 / 4096.0, v16 / 4096.0,
+                    pack_abgr8888(255, 255, 255, 255),
+                    nx, ny, nz,
+                    px * scale, py * scale, pz * scale,
+                    (st_w & 0x8000) != 0,
+                ))
+            tname = sword_tex[0][0] if sword_tex else ""
+            key = (tname, SUBMESH_HAS_TEXTURE if tname else 0)
+            sbuckets.setdefault(key, [])
+            for k in range(vc):
+                if sverts[k][9]:
+                    continue
+                if k >= 2:
+                    sbuckets[key].extend(ensure_cw_winding(sverts[k - 2][:9], sverts[k - 1][:9], sverts[k][:9]))
+        stris, snsub, _, _ = write_dmcm_v2(os.path.join(out_dir, "sword.dmcm"), sbuckets)
+        print(f"[SWORD] pw06.pwd (Force Edge) -> assets/dante/sword.dmcm: {stris} tris, {snsub} submeshes")
 
 
 def extract_room_r002(dmc_data: str, out_dir: str):
