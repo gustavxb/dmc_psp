@@ -1,0 +1,29 @@
+# Build outputs
+build/
+*.prx
+*.PBP
+*.SFO
+*.elf
+*.o
+*.obj
+
+# Extracted copyrighted DMC1 (PS2) game assets (users must extract from their own legal copy)
+assets/**/*.dmcm
+assets/**/*.dmct
+assets/**/*.wav
+assets/**/*.png
+assets/**/*.fbx
+assets/**/*.obj
+assets/**/*.tm2
+assets/**/*.t32
+
+# Keep documentation and room config templates
+!assets/README_ASSETS.md
+!assets/rooms/r000_hall/room.cfg
+
+# Python / OS / IDE
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+.vscode/
