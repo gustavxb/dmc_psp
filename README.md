@@ -64,19 +64,28 @@ dmc_psp/
 ├── docs/                        # Fotos de teste em hardware real (PSP-3001)
 ├── tools/
 │   ├── extract_dmc1_ps2.py      # Extrator direto dos arquivos do DMC1 (PS2) -> .dmcm/.dmct/.wav
-│   └── dmc1_convert_psp.py      # Conversor alternativo via Blender (FBX/OBJ/PNG -> .dmcm/.dmct)
+│   ├── psp_model_convert.py     # Conversor standalone OBJ/GLTF/GLB -> .dmcm v3 (16B alinhado) + .dmct
+│   ├── psp_tex_convert.py       # Conversor standalone PNG -> .dmct (pow2, CLUT4/CLUT8, swizzle 16x8)
+│   └── dmc1_convert_psp.py      # Conversor alternativo via Blender (FBX/OBJ/GLTF -> .dmcm/.dmct)
 ├── assets/
-│   ├── README_ASSETS.md         # Lista de assets esperados em runtime
+│   ├── README_ASSETS.md         # Guia dos assets extraidos da ISO do PS2
 │   ├── ui/                      # title_bg.dmct, capcom.dmct (extraidos localmente)
-│   ├── dante/                   # dante.dmcm + dante_tXX.dmct (extraidos localmente)
-│   ├── enemies/                 # marionette.dmcm + *.dmct (futuro)
-│   ├── rooms/r000_hall/         # room.dmcm, r002_tXX.dmct e room.cfg
-│   └── audio/                   # dmc_title.wav, menu_move.wav, menu_ok.wav (extraidos localmente)
+│   ├── dante/                   # dante.dmcm, dante_skin.bin, dante_anims.bin, sword/gun, dante_tXX.dmct
+│   ├── enemies/                 # marionette.dmcm + mari_tXX.dmct (extraidos localmente)
+│   ├── rooms/                   # r000_hall/ (r100.fsd) e r101_hall/ (r101.fsd) + room.cfg
+│   ├── audio/                   # dmc_title.wav, menu_*.wav, sword.wav, gun.wav, hit.wav, dt.wav
+│   ├── weapons/                 # Pasta para armas adicionais (Pld/pw*.pw*)
+│   ├── animations/              # Pasta para animacoes adicionais
+│   └── bgm/                     # Pasta para musicas em streaming (data/ads/)
 └── src/
     ├── main.cpp                 # Boot PSP-3001 (333/166 MHz), loop principal e hot-reload
-    ├── core/                    # types.hpp, input (analogico+D-Pad), audio (pspaudio WAV mixer)
-    ├── gfx/                     # gu_renderer (libgu/libgum), model (.dmcm v2), texture (.dmct CLUT8/5650), font
-    └── game/                    # camera (zonas fixas), room (parser room.cfg), dante, title_menu
+    ├── core/                    # types.hpp, input (analogico + D-Pad)
+    ├── render/                  # gu_renderer (libgu/libgum), font, hud, title_menu
+    ├── assets/                  # model (.dmcm v2), texture (.dmct CLUT8/5650), room (parser room.cfg)
+    ├── camera/                  # camera fixa por volume AABB e continuidade de direcao
+    ├── player/                  # dante (rig 3 ossos, clipes PS2, Force Edge, Ebony & Ivory)
+    ├── combat/                  # combat (Marionettes, Lock-On, tracadores, StyleTracker D->S, Red Orbs)
+    └── audio/                   # audio (mixer WAV estereo via pspaudio)
 ```
 
 ---

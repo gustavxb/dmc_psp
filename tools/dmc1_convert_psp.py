@@ -25,9 +25,15 @@ import os
 import struct
 import sys
 
-GU_PSM_5650 = 0
-GU_PSM_4444 = 2
-GU_PSM_T8 = 5
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+import psp_tex_convert as texconv
+
+GU_PSM_5650 = texconv.GU_PSM_5650
+GU_PSM_4444 = texconv.GU_PSM_4444
+GU_PSM_T4 = texconv.GU_PSM_T4
+GU_PSM_T8 = texconv.GU_PSM_T8
 
 SUBMESH_HAS_TEXTURE = 1 << 0
 SUBMESH_ALPHA_CUTOUT = 1 << 1
@@ -89,56 +95,10 @@ def save_dmct_from_blender_image(img, out_path: str, max_size: int, tex_format: 
             rgba_bytes[di + 2] = max(0, min(255, int(pix[si + 2] * 255.0)))
             rgba_bytes[di + 3] = max(0, min(255, int(pix[si + 3] * 255.0)))
 
-    if tex_format == "clut8":
-        # Quantizacao 3-3-2 rapida / paleta 256 cores (ou Pillow median-cut se disponivel)
-        clut_bytes = bytearray(256 * 4)
-        indices = bytearray(w * h)
-        try:
-            from PIL import Image as PilImage
-            pil_img = PilImage.frombytes("RGBA", (w, h), bytes(rgba_bytes))
-            q = pil_img.quantize(colors=256, method=PilImage.Quantize.FASTOCTREE)
-            pal = q.getpalette() or [0] * 768
-            for i in range(256):
-                r, g, b = pal[i * 3], pal[i * 3 + 1], pal[i * 3 + 2]
-                struct.pack_into("<I", clut_bytes, i * 4, pack_abgr8888(r, g, b, 255))
-            indices[:] = q.tobytes()
-        except Exception:
-            # Fallback puro Python: paleta uniforme RGB332 (256 cores)
-            for i in range(256):
-                r = ((i >> 5) & 7) * 255 // 7
-                g = ((i >> 2) & 7) * 255 // 7
-                b = (i & 3) * 255 // 3
-                struct.pack_into("<I", clut_bytes, i * 4, pack_abgr8888(r, g, b, 255))
-            for i in range(w * h):
-                r = rgba_bytes[i * 4 + 0]
-                g = rgba_bytes[i * 4 + 1]
-                b = rgba_bytes[i * 4 + 2]
-                indices[i] = ((r >> 5) << 5) | ((g >> 5) << 2) | (b >> 6)
-
-        swiz = swizzle_16x8(bytes(indices), w, h)
-        flags = (1 if (w >= 16 and h >= 8) else 0) | 2  # swizzled + has_clut
-        hdr = struct.pack("<4sHHHHHHI", b"DMCT", 1, GU_PSM_T8, w, h, flags, 256, len(swiz))
-        with open(out_path, "wb") as f:
-            f.write(hdr)
-            f.write(clut_bytes)
-            f.write(swiz)
-        return True
-
-    # GU_PSM_5650 (2 bytes/px)
-    raw_5650 = bytearray(w * h * 2)
-    for i in range(w * h):
-        r = rgba_bytes[i * 4 + 0] >> 3
-        g = rgba_bytes[i * 4 + 1] >> 2
-        b = rgba_bytes[i * 4 + 2] >> 3
-        val = (b << 11) | (g << 5) | r  # PSP GU_PSM_5650 e BGR565 em little-endian
-        struct.pack_into("<H", raw_5650, i * 2, val)
-
-    swiz = swizzle_16x8(bytes(raw_5650), w * 2, h)
-    flags = 1 if (w * 2 >= 16 and h >= 8) else 0
-    hdr = struct.pack("<4sHHHHHHI", b"DMCT", 1, GU_PSM_5650, w, h, flags, 0, len(swiz))
-    with open(out_path, "wb") as f:
-        f.write(hdr)
-        f.write(swiz)
+    texconv.convert_rgba_to_dmct(
+        bytes(rgba_bytes), w, h, out_path,
+        tex_format=tex_format, max_size=max_size, dst_w=w, dst_h=h,
+    )
     return True
 
 
@@ -313,8 +273,8 @@ def parse_args():
     p.add_argument("--decimate", type=float, default=1.0, help="Ratio de decimacao (ex: 0.65 para reduzir poligonos)")
     p.add_argument("--tex-size", type=int, default=128, choices=[32, 64, 128, 256],
                    help="Resolucao maxima de textura no PSP (recomendado: 128)")
-    p.add_argument("--tex-format", choices=["clut8", "5650"], default="clut8",
-                   help="clut8 (GU_PSM_T8, 1 byte/px, metade da VRAM) ou 5650 (2 bytes/px)")
+    p.add_argument("--tex-format", choices=["auto", "clut4", "clut8", "5650", "4444"], default="clut8",
+                   help="clut4 (GU_PSM_T4, 0.5 B/px), clut8 (GU_PSM_T8, 1 B/px), 5650 ou 4444")
     return p.parse_args(argv)
 
 

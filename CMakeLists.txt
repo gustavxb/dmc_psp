@@ -7,16 +7,19 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_executable(${PROJECT_NAME}
     src/main.cpp
-    src/core/audio.cpp
     src/core/input.cpp
-    src/gfx/font.cpp
-    src/gfx/gu_renderer.cpp
-    src/gfx/model.cpp
-    src/gfx/texture.cpp
-    src/game/camera.cpp
-    src/game/dante.cpp
-    src/game/room.cpp
-    src/game/title_menu.cpp
+    src/audio/audio.cpp
+    src/assets/texture.cpp
+    src/assets/model.cpp
+    src/assets/room.cpp
+    src/render/gu_renderer.cpp
+    src/render/font.cpp
+    src/render/hud.cpp
+    src/render/title_menu.cpp
+    src/camera/camera.cpp
+    src/player/dante.cpp
+    src/combat/combat.cpp
+    src/combat/combat_fsm.cpp
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE
@@ -26,6 +29,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 target_compile_options(${PROJECT_NAME} PRIVATE
     -Wall
     -Wextra
+    -Wshadow
     -O2
     -G0
     -fno-exceptions
@@ -42,6 +46,8 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     pspdebug
     psppower
     psprtc
+    vorbisidec
+    ogg
     m
 )
 

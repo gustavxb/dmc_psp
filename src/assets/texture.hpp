@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <pspgu.h>
 
@@ -7,17 +8,17 @@ namespace dmc {
 
 class GuRenderer;
 
-// Cabecalho binario .dmct gerado por tools/dmc1_convert_psp.py
-// Suporta GU_PSM_T8 (CLUT8 256 cores, 1 byte/px - ideal para texturas TIM2 do DMC1 PS2)
-// e GU_PSM_5650 / GU_PSM_4444 ja com swizzle 16x8 nativo do GE.
+// Cabecalho binario .dmct gerado por tools/psp_tex_convert.py ou tools/extract_dmc1_ps2.py
+// Suporta GU_PSM_T4 (CLUT4 16 cores, 0.5 byte/px), GU_PSM_T8 (CLUT8 256 cores, 1 byte/px),
+// e formatos diretos GU_PSM_5650 / GU_PSM_4444 / GU_PSM_5551 / GU_PSM_8888 com swizzle 16x8 nativo do GE.
 struct BinaryTextureHeader {
     char magic[4];         // "DMCT"
     uint16_t version;      // 1
-    uint16_t psm;          // GU_PSM_T8 (5), GU_PSM_5650 (0), GU_PSM_4444 (2)
-    uint16_t width;        // Potencia de 2 (32..512)
-    uint16_t height;       // Potencia de 2 (32..512)
-    uint16_t flags;        // bit 0: swizzled 16x8, bit 1: has_clut (RGBA8888)
-    uint16_t clut_entries; // 256 para GU_PSM_T8, 0 para formatos diretos
+    uint16_t psm;          // GU_PSM_T4 (4), GU_PSM_T8 (5), GU_PSM_5650 (0), GU_PSM_4444 (2)
+    uint16_t width;        // Potencia de 2 (16..512)
+    uint16_t height;       // Potencia de 2 (16..512)
+    uint16_t flags;        // bit 0: swizzled 16x8, bit 1: has_clut (RGBA8888/ABGR8888)
+    uint16_t clut_entries; // 16 para GU_PSM_T4, 256 para GU_PSM_T8, 0 para formatos diretos
     uint32_t data_bytes;
 };
 
@@ -43,6 +44,7 @@ public:
     const void* pixels() const { return pixels_; }
     const void* clut() const { return clut_; }
     int clut_entries() const { return clut_entries_; }
+    size_t memory_bytes() const { return data_bytes_; }
 
 private:
     int width_ = 0;
@@ -51,8 +53,9 @@ private:
     bool swizzled_ = false;
     bool in_vram_ = false;
     void* pixels_ = nullptr;
-    void* clut_ = nullptr; // Sempre em RAM alinhada em 16 bytes (1024 bytes para 256 cores)
+    void* clut_ = nullptr; // Sempre em RAM alinhada em 16 bytes
     int clut_entries_ = 0;
+    size_t data_bytes_ = 0;
 };
 
 void swizzle_texture_16x8(uint8_t* dst, const uint8_t* src,

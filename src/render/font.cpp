@@ -1,7 +1,7 @@
-#include "gfx/font.hpp"
+#include "render/font.hpp"
 
 #include <cstring>
-#include "gfx/gu_renderer.hpp"
+#include "render/gu_renderer.hpp"
 
 namespace dmc {
 namespace font {
@@ -58,6 +58,9 @@ const uint8_t* glyph_5x7(char ch) {
     static const uint8_t kGt[7]    = {0x10, 0x08, 0x04, 0x02, 0x04, 0x08, 0x10};
     static const uint8_t kLp[7]    = {0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02};
     static const uint8_t kRp[7]    = {0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08};
+    static const uint8_t kStar[7]  = {0x04, 0x15, 0x0E, 0x1F, 0x0E, 0x15, 0x04};
+    static const uint8_t kUnder[7] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F};
+    static const uint8_t kAmp[7]   = {0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D};
 
     switch (ch) {
         case 'A': return kA; case 'B': return kB; case 'C': return kC; case 'D': return kD;
@@ -79,6 +82,9 @@ const uint8_t* glyph_5x7(char ch) {
         case '>': return kGt;
         case '(': return kLp;
         case ')': return kRp;
+        case '*': return kStar;
+        case '_': return kUnder;
+        case '&': return kAmp;
         default:  return nullptr;
     }
 }

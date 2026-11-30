@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """
-Extrator nativo direto dos arquivos reais do Devil May Cry 1 (USA - SLUS-20216)
-para o motor PSP-3001 (dmc_psp):
-  - Etc/tle_u.tm2   -> assets/ui/title_bg.dmct   (Tela titulo real do PS2 "DEVIL MAY CRY")
-  - Etc/capcom.tm2  -> assets/ui/capcom.dmct     (Logo Capcom real do PS2)
-  - Etc/first.dat   -> assets/audio/dmc_title.wav, menu_move.wav, menu_ok.wav (SPU2 ADPCM)
-  - Pld/pl00.pld    -> assets/dante/dante.dmcm + dante_t00..t02.dmct (Dante 3D real + texturas PS2)
-  - Fsd/r002.fsd    -> assets/rooms/r000_hall/room.dmcm + room_tXX.dmct + room.cfg (Sala real do Castelo)
+Extrator nativo completo de Devil May Cry 1 (USA - SLUS-20216) para PSP-3001:
+  - Etc/tle_u.tm2, capcom.tm2 -> assets/ui/title_bg.dmct, capcom.dmct
+  - Etc/first.dat + Etc/majin.se -> assets/audio/*.wav (SPU2 ADPCM 44.1kHz stereo)
+  - Pld/pl00.pld -> assets/dante/dante.dmcm + dante_skin.bin (3-bone smooth weights!)
+                    + dante_anims.bin (animacoes reais do PS2 com curvas Hermite!)
+                    + dante_t00..02.dmct (CBP==DBP exato)
+  - Pld/pw06.pwd -> assets/dante/sword.dmcm + sword_t00.dmct (Force Edge)
+  - Pld/pw01.pws -> assets/dante/gun.dmcm + gun_t00.dmct (Ebony & Ivory)
+  - Emd/em02.emd -> assets/enemies/marionette.dmcm + mari_tXX.dmct (Marionette real!)
+  - Fsd/r100.fsd + Fsd/r101.fsd -> assets/rooms/r000_hall/ e assets/rooms/r101_hall/
+                    (suporte completo a PSMT8 8-bit E PSMT4 4-bit unswizzled do GS do PS2!)
 """
 
 import math
@@ -14,14 +18,15 @@ import os
 import struct
 import sys
 import wave
+from collections import Counter
 
 GU_PSM_5650 = 0
 GU_PSM_T8 = 5
 SUBMESH_HAS_TEXTURE = 1 << 0
+SUBMESH_ALPHA_CUTOUT = 1 << 1
 SUBMESH_DOUBLE_SIDED = 1 << 2
 SUBMESH_UNLIT = 1 << 3
 
-# Filtros padrao Sony PS2 SPU2 ADPCM (VAG)
 VAG_F = (
     (0.0, 0.0),
     (60.0 / 64.0, 0.0),
@@ -32,7 +37,6 @@ VAG_F = (
 
 
 def decode_vag(data: bytes) -> list:
-    """Decodifica stream Sony PS2 SPU2 ADPCM (blocos de 16 bytes -> 28 samples PCM16)."""
     out = []
     s1 = 0.0
     s2 = 0.0
@@ -53,11 +57,7 @@ def decode_vag(data: bytes) -> list:
             for nib in (byte & 0x0F, (byte >> 4) & 0x0F):
                 if nib >= 8:
                     nib -= 16
-                sample = float(nib << 12)
-                if shift <= 12:
-                    sample = float((nib << 12) >> shift)
-                else:
-                    sample = 0.0
+                sample = float((nib << 12) >> shift) if shift <= 12 else 0.0
                 sample += s1 * f0 + s2 * f1
                 s2 = s1
                 s1 = sample
@@ -118,8 +118,43 @@ def swizzle_psp_16x8(src: bytes, width_bytes: int, height: int) -> bytes:
     return bytes(dst)
 
 
+def _build_psmt4_lut():
+    block_t4 = (
+         0,  2,  8, 10,  1,  3,  9, 11,  4,  6, 12, 14,  5,  7, 13, 15,
+        16, 18, 24, 26, 17, 19, 25, 27, 20, 22, 28, 30, 21, 23, 29, 31,
+    )
+    block_32 = (
+         0,  1,  4,  5, 16, 17, 20, 21,  2,  3,  6,  7, 18, 19, 22, 23,
+         8,  9, 12, 13, 24, 25, 28, 29, 10, 11, 14, 15, 26, 27, 30, 31,
+    )
+    col_32 = (0, 1, 4, 5, 8, 9, 12, 13, 2, 3, 6, 7, 10, 11, 14, 15)
+    vram_to_ct32 = {}
+    for cy in range(32):
+        for cx in range(64):
+            blk = block_32[(cy // 8) * 8 + (cx // 8)]
+            col = (cy % 8) // 2
+            cw = col_32[(cy % 2) * 8 + (cx % 8)]
+            vram_to_ct32[blk * 64 + col * 16 + cw] = (cy * 64 + cx) * 4
+    lut = []
+    for y in range(128):
+        for x in range(128):
+            blk = block_t4[(y // 16) * 4 + (x // 32)]
+            col = (y % 16) // 4
+            ly = y % 4
+            lx = x % 32
+            sx = (lx + 16) % 32 if (col & 1) else lx
+            cw = col_32[(ly % 2) * 8 + (sx % 8)]
+            nib = (sx // 8) + (ly // 2) * 4
+            boff = vram_to_ct32[blk * 64 + col * 16 + cw]
+            lut.append((boff + (nib >> 1), (nib & 1) * 4))
+    return lut
+
+
+PSMT4_LUT = _build_psmt4_lut()
+
+
 def unswizzle_ps2_psmt8(src: bytes, w: int, h: int) -> bytes:
-    """Unswizzle exato do GS do PS2 (paginas PSMT8 128x64 Row-Major enviadas via PSMCT32 DBW=1)."""
+    """Unswizzle exato do GS do PS2 (paginas PSMT8 128x64 Row-Major enviadas via PSMCT32)."""
     dst = bytearray(w * h)
     src_len = len(src)
     pages_x = max(1, w // 128)
@@ -145,23 +180,26 @@ def unswizzle_ps2_psmt8(src: bytes, w: int, h: int) -> bytes:
     return bytes(dst)
 
 
-def ensure_cw_winding(v0, v1, v2):
-    """Garante winding horario (GU_CW) usando a normal real do PS2: cross(v1-v0, v2-v0) . N < 0."""
-    e1x, e1y, e1z = v1[6] - v0[6], v1[7] - v0[7], v1[8] - v0[8]
-    e2x, e2y, e2z = v2[6] - v0[6], v2[7] - v0[7], v2[8] - v0[8]
-    cx = e1y * e2z - e1z * e2y
-    cy = e1z * e2x - e1x * e2z
-    cz = e1x * e2y - e1y * e2x
-    nx = v0[3] + v1[3] + v2[3]
-    ny = v0[4] + v1[4] + v2[4]
-    nz = v0[5] + v1[5] + v2[5]
-    if (cx * nx + cy * ny + cz * nz) > 0.0:
-        return (v0, v2, v1)
-    return (v0, v1, v2)
+def unswizzle_ps2_psmt4(src: bytes, w: int, h: int) -> bytes:
+    """Unswizzle exato do GS do PS2 (PSMT4 4-bit -> indices 0..15 para PSP GU_PSM_T8)."""
+    dst = bytearray(w * h)
+    src_len = len(src)
+    pages_x = max(1, w // 128)
+    for y in range(h):
+        py_p, ly = y // 128, y % 128
+        row_dst = y * w
+        lut_row = ly * 128
+        for x in range(w):
+            px_p, lx = x // 128, x % 128
+            page_off = (py_p * px_n_val(pages_x) + px_p) * 8192 if False else (py_p * pages_x + px_p) * 8192
+            bo, sh = PSMT4_LUT[lut_row + lx]
+            idx = page_off + bo
+            b = src[idx] if idx < src_len else 0
+            dst[row_dst + x] = (b >> sh) & 0x0F
+    return bytes(dst)
 
 
 def unswizzle_ps2_clut256(clut_raw: bytes) -> bytes:
-    """Converte CLUT 256 cores PS2 (CSM1 + alpha 0..128) para PSP ABGR8888 (alpha 0..255)."""
     out = bytearray(256 * 4)
     for i in range(256):
         if (i & 0x18) == 0x08:
@@ -171,12 +209,34 @@ def unswizzle_ps2_clut256(clut_raw: bytes) -> bytes:
         else:
             si = i
         r, g, b, a = clut_raw[si * 4 : si * 4 + 4]
-        a_psp = min(255, a * 2)
         out[i * 4 + 0] = r
         out[i * 4 + 1] = g
         out[i * 4 + 2] = b
-        out[i * 4 + 3] = a_psp
+        out[i * 4 + 3] = min(255, a * 2)
     return bytes(out)
+
+
+def unpack_ps2_clut16(clut_raw: bytes, csa: int = 0) -> bytes:
+    """Extrai paleta de 16 cores de um bloco CLUT 16x16 do PS2 para formato 256-entry do PSP."""
+    full = unswizzle_ps2_clut256(clut_raw)
+    out = bytearray(256 * 4)
+    base = (csa & 0x0F) * 16
+    for i in range(16):
+        src_i = (base + i) & 0xFF
+        out[i * 4 : i * 4 + 4] = full[src_i * 4 : src_i * 4 + 4]
+    return bytes(out)
+
+
+def downsample_indices_2x(indices: bytes, w: int, h: int) -> tuple:
+    nw, nh = max(32, w // 2), max(32, h // 2)
+    out = bytearray(nw * nh)
+    for y in range(nh):
+        sy = y * 2
+        row_s = sy * w
+        row_d = y * nw
+        for x in range(nw):
+            out[row_d + x] = indices[row_s + x * 2]
+    return bytes(out), nw, nh
 
 
 def save_dmct_clut8(path: str, w: int, h: int, indices: bytes, clut_rgba: bytes):
@@ -192,7 +252,6 @@ def save_dmct_clut8(path: str, w: int, h: int, indices: bytes, clut_rgba: bytes)
 
 def save_dmct_5650_from_rgba(path: str, dst_w: int, dst_h: int, src_w: int, src_h: int,
                              src_rgba: bytes, visible_w: int = 480, visible_h: int = 272):
-    """Redimensiona imagem RGBA do PS2 para caber na tela 480x272 dentro de textura 512x512 5650 swizzled."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     raw = bytearray(dst_w * dst_h * 2)
     for y in range(visible_h):
@@ -205,7 +264,7 @@ def save_dmct_5650_from_rgba(path: str, dst_w: int, dst_h: int, src_w: int, src_
             r = src_rgba[si] >> 3
             g = src_rgba[si + 1] >> 2
             b = src_rgba[si + 2] >> 3
-            val = (b << 11) | (g << 5) | r  # PSP GU_PSM_5650
+            val = (b << 11) | (g << 5) | r
             struct.pack_into("<H", raw, dst_row + x * 2, val)
     swiz = swizzle_psp_16x8(bytes(raw), dst_w * 2, dst_h)
     hdr = struct.pack("<4sHHHHHHI", b"DMCT", 1, GU_PSM_5650, dst_w, dst_h, 1, 0, len(swiz))
@@ -219,9 +278,9 @@ def extract_tm2_to_dmct(tm2_path: str, out_dmct: str):
         d = f.read()
     tot, clut_sz, img_sz, hdr_sz, clut_c, img_fmt, mips, clut_t, img_t, w, h = struct.unpack_from("<IIIHHBBBBHH", d, 16)
     pix_off = 16 + hdr_sz
-    if img_t == 3:  # 32-bit RGBA linear
+    if img_t == 3:
         rgba = d[pix_off : pix_off + w * h * 4]
-    elif img_t == 5:  # 8-bit CLUT linear
+    elif img_t == 5:
         indices = d[pix_off : pix_off + w * h]
         clut_raw = d[pix_off + img_sz : pix_off + img_sz + 1024]
         clut = unswizzle_ps2_clut256(clut_raw)
@@ -231,55 +290,61 @@ def extract_tm2_to_dmct(tm2_path: str, out_dmct: str):
         rgba = bytes(rgba)
     else:
         raise RuntimeError(f"Unsupported TIM2 img_t={img_t}")
-
-    # Salva como 512x512 GU_PSM_5650 com conteudo util em [0..480, 0..272]
     save_dmct_5650_from_rgba(out_dmct, 512, 512, w, h, rgba, 480, 272)
-    print(f"[UI]   {os.path.basename(tm2_path)} ({w}x{h}) -> {out_dmct}")
+    print(f"[UI]    {os.path.basename(tm2_path)} ({w}x{h}) -> {out_dmct}")
 
 
-def extract_first_dat_audio(dmc_data: str, out_audio_dir: str):
+def extract_all_audio(dmc_data: str, out_audio_dir: str):
     with open(os.path.join(dmc_data, "Etc/first.dat"), "rb") as f:
         fd = f.read()
 
-    # Bank 9 (0x108800 HD, 0x109000 BD): Stereo 44100 Hz ("Devil May Cry!" / Title voice)
     bd9_off = 0x109000
-    bd9_sz = 0x28980
-    left = decode_vag(fd[bd9_off + 0x00000 : bd9_off + 0x144C0])
-    right = decode_vag(fd[bd9_off + 0x144C0 : bd9_off + bd9_sz])
+    left = decode_vag(fd[bd9_off : bd9_off + 0x144C0])
+    right = decode_vag(fd[bd9_off + 0x144C0 : bd9_off + 0x28980])
     write_stereo_wav(os.path.join(out_audio_dir, "dmc_title.wav"), left, right, 44100)
-    print(f"[SFX]  first.dat Bank9 -> assets/audio/dmc_title.wav ({len(left)/44100:.2f}s stereo 44.1kHz)")
+    print(f"[SFX]   first.dat Bank9 -> dmc_title.wav ({len(left)/44100:.2f}s stereo)")
 
-    # Bank 4 (0xe1000 HD, 0xe2800 BD): Menu SFX (cursor move + confirm)
-    vagi_off = 0xE1070
-    bd4_off = 0xE2800
-    bd4_sz = 0x25850
-    _, _, max_idx = struct.unpack_from("<8sII", fd, vagi_off)
-    entries = []
-    for i in range(max_idx + 1):
-        eoff = struct.unpack_from("<I", fd, vagi_off + 16 + i * 4)[0]
-        if eoff == 0xFFFFFFFF:
-            continue
-        addr, rate, loop, _ = struct.unpack_from("<IHBB", fd, vagi_off + eoff)
-        entries.append((i, addr, rate))
+    def dump_vagi_bank(raw_bytes: bytes, vagi_off: int, bd_off: int, bd_sz: int, mapping: dict):
+        _, _, max_idx = struct.unpack_from("<8sII", raw_bytes, vagi_off)
+        entries = []
+        for i in range(max_idx + 1):
+            eo = struct.unpack_from("<I", raw_bytes, vagi_off + 16 + i * 4)[0]
+            if eo == 0xFFFFFFFF:
+                continue
+            addr, rate, _, _ = struct.unpack_from("<IHBB", raw_bytes, vagi_off + eo)
+            entries.append((i, addr, rate))
+        for idx, fname in mapping.items():
+            if idx >= len(entries):
+                continue
+            _, addr, rate = entries[idx]
+            nxt = entries[idx + 1][1] if (idx + 1) < len(entries) else bd_sz
+            pcm = decode_vag(raw_bytes[bd_off + addr : bd_off + nxt])
+            if pcm:
+                pcm44 = resample_linear(pcm, rate, 44100)
+                write_stereo_wav(os.path.join(out_audio_dir, fname), pcm44, pcm44, 44100)
+                print(f"[SFX]   bank[{idx}] ({rate}Hz) -> {fname} ({len(pcm44)/44100:.2f}s)")
 
-    def dump_bank4(idx_pos: int, fname: str):
-        if idx_pos >= len(entries):
-            return
-        _, addr, rate = entries[idx_pos]
-        next_addr = entries[idx_pos + 1][1] if (idx_pos + 1) < len(entries) else bd4_sz
-        pcm = decode_vag(fd[bd4_off + addr : bd4_off + next_addr])
-        pcm44 = resample_linear(pcm, rate, 44100)
-        write_stereo_wav(os.path.join(out_audio_dir, fname), pcm44, pcm44, 44100)
-        print(f"[SFX]  first.dat Bank4[{idx_pos}] ({rate}Hz) -> assets/audio/{fname} ({len(pcm44)/44100:.2f}s)")
+    dump_vagi_bank(fd, 0xE1070, 0xE2800, 0x25850, {
+        0: "menu_move.wav",
+        1: "menu_ok.wav",
+        4: "sword.wav",
+        8: "gun.wav",
+        5: "hit.wav",
+    })
 
-    dump_bank4(0, "menu_move.wav")
-    dump_bank4(1, "menu_ok.wav")
+    majin_path = os.path.join(dmc_data, "Etc/majin.se")
+    if os.path.exists(majin_path):
+        with open(majin_path, "rb") as f:
+            ms = f.read()
+        bd_off = 0x1000
+        if len(ms) > bd_off:
+            dump_vagi_bank(ms, 0x870, bd_off, len(ms) - bd_off, {0: "dt.wav"})
 
 
-def parse_t32_textures(t32_bytes: bytes, out_dir: str, prefix: str, default_cluts=None):
-    """Extrai todas as texturas PSMT8 de um banco .T32 casando CBP da textura com DBP do CLUT."""
+def parse_t32_textures(t32_bytes: bytes, out_dir: str, prefix: str, max_tex_dim: int = 256):
+    """Extrai texturas PSMT8 (0x13) e PSMT4 (0x14) de um banco .T32 casando CBP == DBP."""
     nt = struct.unpack_from("<I", t32_bytes, 0)[0]
-    pix_data = bytearray()
+    pix_blocks = []
     cluts_by_dbp = {}
     clut_list = []
     off = 0
@@ -290,21 +355,25 @@ def parse_t32_textures(t32_bytes: bytes, out_dir: str, prefix: str, default_clut
             dbp = q[1] & 0x3FFF
             rrw, rrh = q[8] & 0xFFF, q[9] & 0xFFF
             data_start = off + 0x60
-            if rrw == 16 and rrh == 16:
-                clut = unswizzle_ps2_clut256(t32_bytes[data_start : data_start + 1024])
-                cluts_by_dbp[dbp] = clut
-                clut_list.append(clut)
-                off = data_start + 1024
+            if rrw <= 16 and rrh <= 16:
+                raw_clut = t32_bytes[data_start : data_start + 1024]
+                if len(raw_clut) < 1024:
+                    raw_clut = raw_clut + b"\x00" * (1024 - len(raw_clut))
+                cluts_by_dbp[dbp] = raw_clut
+                clut_list.append(raw_clut)
+                off = data_start + rrw * rrh * 4
                 continue
             else:
                 nbytes = rrw * rrh * 4
-                pix_data += t32_bytes[data_start : data_start + nbytes]
+                pix_blocks.append((dbp * 256, t32_bytes[data_start : data_start + nbytes]))
                 off = data_start + nbytes
                 continue
         off += 16
 
-    if not clut_list and default_cluts:
-        clut_list = default_cluts
+    max_end = max((start + len(b) for start, b in pix_blocks), default=0)
+    vram_buf = bytearray(max_end)
+    for start, b in pix_blocks:
+        vram_buf[start : start + len(b)] = b
 
     tex_files = []
     for i in range(nt):
@@ -313,30 +382,61 @@ def parse_t32_textures(t32_bytes: bytes, out_dir: str, prefix: str, default_clut
             break
         u0, tex0_lo, tex0_hi, u3, u4, u5 = struct.unpack_from("<6I", t32_bytes, entry_off)
         tbp0 = tex0_lo & 0x3FFF
+        psm = (tex0_lo >> 20) & 0x3F
         tw = (tex0_lo >> 26) & 0xF
         th = ((tex0_lo >> 30) & 0x3) | ((tex0_hi & 0x3) << 2)
         cbp = (tex0_hi >> 5) & 0x3FFF
+        csa = (tex0_hi >> 24) & 0x1F
         w = 1 << tw if 4 <= tw <= 9 else 128
         h = 1 << th if 4 <= th <= 9 else 128
         byte_off = tbp0 * 256
-        chunk = bytes(pix_data[byte_off : byte_off + w * h])
-        if len(chunk) < w * h:
-            chunk = chunk + b"\x00" * (w * h - len(chunk))
-        linear = unswizzle_ps2_psmt8(chunk, w, h)
-        if cbp in cluts_by_dbp:
-            clut = cluts_by_dbp[cbp]
-        elif clut_list:
-            clut = clut_list[min(i, len(clut_list) - 1)]
+
+        raw_clut = cluts_by_dbp.get(cbp)
+        if raw_clut is None and clut_list:
+            raw_clut = clut_list[min(i, len(clut_list) - 1)]
+        if raw_clut is None:
+            raw_clut = bytes([255] * 1024)
+
+        if psm == 0x14:
+            need = (w * h) // 2
+            chunk = bytes(vram_buf[byte_off : byte_off + need])
+            if len(chunk) < need:
+                chunk += b"\x00" * (need - len(chunk))
+            linear = unswizzle_ps2_psmt4(chunk, w, h)
+            clut = unpack_ps2_clut16(raw_clut, csa)
         else:
-            clut = bytes([255] * 1024)
+            need = w * h
+            chunk = bytes(vram_buf[byte_off : byte_off + need])
+            if len(chunk) < need:
+                chunk += b"\x00" * (need - len(chunk))
+            linear = unswizzle_ps2_psmt8(chunk, w, h)
+            clut = unswizzle_ps2_clut256(raw_clut)
+
+        while w > max_tex_dim or h > max_tex_dim:
+            linear, w, h = downsample_indices_2x(linear, w, h)
+
         fname = f"{prefix}_t{i:02d}.dmct"
         save_dmct_clut8(os.path.join(out_dir, fname), w, h, linear, clut)
-        tex_files.append((fname, w, h))
+        tex_files.append((fname, w, h, psm))
     return tex_files
 
 
 def pack_abgr8888(r: int, g: int, b: int, a: int = 255) -> int:
     return ((a & 0xFF) << 24) | ((b & 0xFF) << 16) | ((g & 0xFF) << 8) | (r & 0xFF)
+
+
+def ensure_cw_winding(v0, v1, v2):
+    e1x, e1y, e1z = v1[6] - v0[6], v1[7] - v0[7], v1[8] - v0[8]
+    e2x, e2y, e2z = v2[6] - v0[6], v2[7] - v0[7], v2[8] - v0[8]
+    cx = e1y * e2z - e1z * e2y
+    cy = e1z * e2x - e1x * e2z
+    cz = e1x * e2y - e1y * e2x
+    nx = v0[3] + v1[3] + v2[3]
+    ny = v0[4] + v1[4] + v2[4]
+    nz = v0[5] + v1[5] + v2[5]
+    if (cx * nx + cy * ny + cz * nz) > 0.0:
+        return (v0, v2, v1), True
+    return (v0, v1, v2), False
 
 
 def write_dmcm_v2(out_path: str, submesh_buckets: dict):
@@ -346,8 +446,10 @@ def write_dmcm_v2(out_path: str, submesh_buckets: dict):
     submeshes = []
     all_verts = bytearray()
     voff = 0
+    written_keys = []
 
-    for (tex_name, flags), verts in submesh_buckets.items():
+    for key, verts in submesh_buckets.items():
+        tex_name, flags = key
         if not verts or len(submeshes) >= 32:
             continue
         for v in verts:
@@ -360,6 +462,7 @@ def write_dmcm_v2(out_path: str, submesh_buckets: dict):
             if pz > max_v[2]: max_v[2] = pz
             all_verts += struct.pack("<ffIffffff", u, tv, col, nx, ny, nz, px, py, pz)
         submeshes.append((tex_name, voff, len(verts), flags))
+        written_keys.append(key)
         voff += len(verts)
 
     hdr = struct.pack(
@@ -374,165 +477,348 @@ def write_dmcm_v2(out_path: str, submesh_buckets: dict):
             tbytes = tex_name.encode("ascii", errors="ignore")[:31].ljust(32, b"\x00")
             f.write(struct.pack("<32sIII", tbytes, off, cnt, flags))
         f.write(all_verts)
-    return voff // 3, len(submeshes), min_v, max_v
+    return voff // 3, len(submeshes), min_v, max_v, written_keys
 
 
-def extract_dante(dmc_data: str, out_dir: str):
+def eval_hermite_track(frames, keys, frame_f: float) -> float:
+    if not frames or not keys:
+        return 0.0
+    if frame_f <= frames[0] or len(frames) == 1:
+        return keys[0][0]
+    if frame_f >= frames[-1]:
+        return keys[-1][0]
+    for i in range(len(frames) - 1):
+        f0, f1 = frames[i], frames[i + 1]
+        if f0 <= frame_f <= f1:
+            dt = float(max(1, f1 - f0))
+            t = (frame_f - f0) / dt
+            p0, _, m0 = keys[i]
+            p1, m1, _ = keys[i + 1]
+            t2 = t * t
+            t3 = t2 * t
+            h00 = 2.0 * t3 - 3.0 * t2 + 1.0
+            h10 = t3 - 2.0 * t2 + t
+            h01 = -2.0 * t3 + 3.0 * t2
+            h11 = t3 - t2
+            return h00 * p0 + h10 * (m0 * dt) + h01 * p1 + h11 * (m1 * dt)
+    return keys[-1][0]
+
+
+def decode_ps2_anim_clip(pl: bytes, anim_idx: int, sample_step: int = 2):
+    """Decodifica um clipe real de pl00.pld[06] para frames de 28 ossos (Euler XYZ em radianos)."""
+    s6 = 0x042C20
+    n_anim = struct.unpack_from("<I", pl, s6)[0]
+    if anim_idx >= n_anim:
+        return None
+    off = struct.unpack_from("<I", pl, s6 + 4 + anim_idx * 4)[0]
+    if off == 0:
+        return None
+    a = pl[s6 + off:]
+    nframes, fl = struct.unpack_from("<HH", a, 0)
+    if (fl >> 8) != 0xFF or nframes == 0:
+        return None
+    n_ch = fl & 0xFF
+    cids = list(a[4 : 4 + n_ch])
+    ptr_base = (4 + n_ch + 3) & ~3
+    ptrs = struct.unpack_from(f"<{n_ch}I", a, ptr_base)
+
+    parsed_bones = {}
+    for ci in range(n_ch):
+        bid_raw = cids[ci]
+        # Canais ci=3..20 -> bone_id = ci - 2 (1..18); ci=21 -> bone_id = 19
+        if 3 <= ci <= 20:
+            bone_id = ci - 2
+        elif ci == 21:
+            bone_id = 19
+        else:
+            continue
+        if (bid_raw & 0x80) and ci != 20:
+            continue
+
+        p = ptrs[ci]
+        if p == 0 or p + 12 > len(a):
+            continue
+        pos = p
+        axes = []
+        ok = True
+        for _ in range(3):
+            if pos + 4 > len(a):
+                ok = False
+                break
+            nk = struct.unpack_from("<H", a, pos)[0]
+            pos += 2
+            if nk == 0 or nk > 300 or pos + nk * 2 > len(a):
+                ok = False
+                break
+            fr = struct.unpack_from(f"<{nk}H", a, pos)
+            pos = (pos + nk * 2 + 3) & ~3
+            if pos + nk * 12 > len(a):
+                ok = False
+                break
+            ks = [struct.unpack_from("<3f", a, pos + k * 12) for k in range(nk)]
+            pos += nk * 12
+            axes.append((fr, ks))
+        if ok:
+            parsed_bones[bone_id] = axes
+
+    if not parsed_bones:
+        return None
+
+    out_frames = []
+    f = 0
+    while f < nframes:
+        pose = [(0.0, 0.0, 0.0)] * 28
+        for bid, axes in parsed_bones.items():
+            rx = eval_hermite_track(axes[0][0], axes[0][1], float(f))
+            ry = eval_hermite_track(axes[1][0], axes[1][1], float(f))
+            rz = eval_hermite_track(axes[2][0], axes[2][1], float(f))
+            if (math.isfinite(rx) and math.isfinite(ry) and math.isfinite(rz) and
+                    abs(rx) < 12.0 and abs(ry) < 12.0 and abs(rz) < 12.0):
+                pose[bid] = (rx, ry, rz)
+        out_frames.append(pose)
+        f += sample_step
+    return out_frames
+
+
+def extract_dante_and_weapons(dmc_data: str, out_dir: str):
     with open(os.path.join(dmc_data, "Pld/pl00.pld"), "rb") as f:
         pl = f.read()
 
-    # Extrai as 3 texturas reais do Dante (pl00.pld[08]) com casamento exato CBP == DBP:
-    # tex[0]+CLUT[0] = rosto/cabelo/maos, tex[1]+CLUT[2] = botas/colete, tex[2]+CLUT[4] = sobretudo vermelho!
     t32 = pl[0x144E60:0x176AC0]
-    tex_files = parse_t32_textures(t32, out_dir, "dante")
-    print(f"[DANTE] Extraidas {len(tex_files)} texturas PS2 (CBP==DBP): {tex_files}")
+    tex_files = parse_t32_textures(t32, out_dir, "dante", max_tex_dim=256)
+    print(f"[DANTE] Extraidas {len(tex_files)} texturas PS2 (CBP==DBP)")
 
     m0 = pl[0x30:0x37B60]
-    # Inclui todas as partes permanentes (c == 0) incluindo franja/cabelo (parts 3 e 7),
-    # excluindo apenas swaps de expressoes faciais (1,2,5) e punhos alternativos (17,18)
     main_parts = [0, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     scale = 0.002
 
     buckets = {}
-    bone_buckets = {}
+    skin_buckets = {}
     for p_idx in main_parts:
         a, ptr, c, d = struct.unpack_from("<4I", m0, 8 + p_idx * 16)
         vc, tex_idx = struct.unpack_from("<HH", m0, ptr)
         off_pos, off_nrm, off_uv, off_c4, off_st = struct.unpack_from("<5I", m0, ptr + 4)
 
         verts = []
+        skins = []
         for k in range(vc):
             px, py, pz = struct.unpack_from("<3f", m0, off_pos + k * 12)
             nx, ny, nz = struct.unpack_from("<3f", m0, off_nrm + k * 12)
             u16, v16 = struct.unpack_from("<HH", m0, off_uv + k * 4)
             st_w = struct.unpack_from("<H", m0, off_st + k * 2)[0]
-            bone_id = m0[off_c4 + k * 4 + 1] // 4
-            if bone_id == 0:
-                bone_id = 1
+            b1 = m0[off_c4 + k * 4 + 1] // 4
+            b2 = m0[off_c4 + k * 4 + 2] // 4
+            b3 = m0[off_c4 + k * 4 + 3] // 4
+            w1 = st_w & 0x1F
+            w2 = (st_w >> 5) & 0x1F
+            w3 = (st_w >> 10) & 0x1F
+            if b1 == 0 or b1 >= 28:
+                b1 = 1
+            if b2 == 0 or b2 >= 28:
+                b2, w2 = b1, 0
+            if b3 == 0 or b3 >= 28:
+                b3, w3 = b1, 0
+            if (w1 + w2 + w3) == 0:
+                w1, w2, w3 = 31, 0, 0
             verts.append((
                 u16 / 4096.0, v16 / 4096.0,
                 pack_abgr8888(255, 255, 255, 255),
                 nx, ny, nz,
                 px * scale, py * scale, pz * scale,
                 (st_w & 0x8000) != 0,
-                bone_id,
             ))
+            skins.append((b1, b2, b3, w1, w2, w3))
 
         if tex_idx >= len(tex_files):
             tex_idx = 0
         tname = tex_files[tex_idx][0] if tex_files else ""
         key = (tname, SUBMESH_HAS_TEXTURE if tname else 0)
-        if key not in buckets:
-            buckets[key] = []
-            bone_buckets[key] = bytearray()
+        buckets.setdefault(key, [])
+        skin_buckets.setdefault(key, bytearray())
         dst = buckets[key]
-        bdst = bone_buckets[key]
+        sdst = skin_buckets[key]
 
         for k in range(vc):
             if verts[k][9]:
                 continue
             if k >= 2:
                 v0, v1, v2 = verts[k - 2][:9], verts[k - 1][:9], verts[k][:9]
-                b0, b1, b2 = verts[k - 2][10], verts[k - 1][10], verts[k][10]
-                tri = ensure_cw_winding(v0, v1, v2)
-                if tri[1] is v2:
-                    dst.extend((v0, v2, v1))
-                    bdst.extend((b0, b2, b1))
+                s0, s1, s2 = skins[k - 2], skins[k - 1], skins[k]
+                tri, swapped = ensure_cw_winding(v0, v1, v2)
+                dst.extend(tri)
+                if swapped:
+                    sdst += struct.pack("<6B6B6B", *s0, *s2, *s1)
                 else:
-                    dst.extend((v0, v1, v2))
-                    bdst.extend((b0, b1, b2))
+                    sdst += struct.pack("<6B6B6B", *s0, *s1, *s2)
 
-    tris, nsub, bmin, bmax = write_dmcm_v2(os.path.join(out_dir, "dante.dmcm"), buckets)
+    tris, nsub, bmin, bmax, wkeys = write_dmcm_v2(os.path.join(out_dir, "dante.dmcm"), buckets)
+    all_skin = bytearray()
+    for key in wkeys:
+        all_skin += skin_buckets[key]
+    with open(os.path.join(out_dir, "dante_skin.bin"), "wb") as sf:
+        sf.write(struct.pack("<4sII", b"DMCS", 1, len(all_skin) // 6))
+        sf.write(all_skin)
+    print(f"[DANTE] pl00.pld -> dante.dmcm + dante_skin.bin (3-bone smooth!): {tris} tris, {nsub} submeshes")
 
-    # Salva mapa de bone_id (1 byte por vertice, na mesma ordem exata de dante.dmcm)
-    all_bones = bytearray()
-    for key in buckets:
-        if buckets[key]:
-            all_bones += bone_buckets[key]
-    with open(os.path.join(out_dir, "dante_bones.bin"), "wb") as bf:
-        bf.write(struct.pack("<4sI", b"DMCB", len(all_bones)))
-        bf.write(all_bones)
+    clip_map = [1, 3, 5, 7, 57, 61, 27, 155]
+    baked_clips = []
+    for cid in clip_map:
+        frames = decode_ps2_anim_clip(pl, cid, sample_step=2)
+        if not frames:
+            frames = [[(0.0, 0.0, 0.0)] * 28]
+        baked_clips.append(frames)
+    with open(os.path.join(out_dir, "dante_anims.bin"), "wb") as af:
+        af.write(struct.pack("<4sHH", b"DMCA", 1, len(baked_clips)))
+        for frames in baked_clips:
+            af.write(struct.pack("<HH", len(frames), 30))
+            for pose in frames:
+                for b in range(28):
+                    af.write(struct.pack("<3f", pose[b][0], pose[b][1], pose[b][2]))
+    print(f"[DANTE] pl00.pld[06] -> dante_anims.bin ({len(baked_clips)} clipes reais PS2: {[len(c) for c in baked_clips]} frames)")
 
-    print(f"[DANTE] pl00.pld -> dante.dmcm + dante_bones.bin: {tris} tris, {nsub} submeshes, "
-          f"bounds Y=[{bmin[1]:.2f}..{bmax[1]:.2f}m]")
-
-    # Extrai Force Edge real de Pld/pw06.pwd!
-    pw_path = os.path.join(dmc_data, "Pld/pw06.pwd")
-    if os.path.exists(pw_path):
-        with open(pw_path, "rb") as f:
-            pw = f.read()
-        sword_tex = parse_t32_textures(pw[0x06740:0x0ED20], out_dir, "sword")
-        wm = pw[0x00020:0x05F70]
-        n_parts = wm[0]
-        sbuckets = {}
-        for i in range(n_parts):
+    def extract_weapon(rel_path: str, base_off: int, md_idx: int, t32_idx: int, out_stem: str):
+        p = os.path.join(dmc_data, rel_path)
+        if not os.path.exists(p):
+            return
+        with open(p, "rb") as f:
+            wd = f.read()
+        cnt = struct.unpack_from("<I", wd, base_off)[0]
+        offs = list(struct.unpack_from(f"<{cnt}I", wd, base_off + 4)) + [len(wd) - base_off]
+        md_s = base_off + offs[md_idx]
+        md_e = base_off + next((x for x in offs[md_idx + 1:] if x > offs[md_idx]), len(wd) - base_off)
+        t32_s = base_off + offs[t32_idx]
+        t32_e = base_off + next((x for x in offs[t32_idx + 1:] if x > offs[t32_idx]), len(wd) - base_off)
+        wtex = parse_t32_textures(wd[t32_s:t32_e], out_dir, out_stem, max_tex_dim=128)
+        wm = wd[md_s:md_e]
+        np_w = wm[0]
+        wbuckets = {}
+        for i in range(np_w):
             a, ptr, c, d = struct.unpack_from("<4I", wm, 8 + i * 16)
             vc, tid = struct.unpack_from("<HH", wm, ptr)
-            off_pos, off_nrm, off_uv, off_c4, off_st = struct.unpack_from("<5I", wm, ptr + 4)
-            sverts = []
+            op, on, ou, oc, os_ = struct.unpack_from("<5I", wm, ptr + 4)
+            sv = []
             for k in range(vc):
-                px, py, pz = struct.unpack_from("<3f", wm, off_pos + k * 12)
-                nx, ny, nz = struct.unpack_from("<3f", wm, off_nrm + k * 12)
-                u16, v16 = struct.unpack_from("<HH", wm, off_uv + k * 4)
-                st_w = struct.unpack_from("<H", wm, off_st + k * 2)[0]
-                sverts.append((
+                px, py, pz = struct.unpack_from("<3f", wm, op + k * 12)
+                nx, ny, nz = struct.unpack_from("<3f", wm, on + k * 12)
+                u16, v16 = struct.unpack_from("<HH", wm, ou + k * 4)
+                st_w = struct.unpack_from("<H", wm, os_ + k * 2)[0]
+                sv.append((
                     u16 / 4096.0, v16 / 4096.0,
                     pack_abgr8888(255, 255, 255, 255),
                     nx, ny, nz,
                     px * scale, py * scale, pz * scale,
                     (st_w & 0x8000) != 0,
                 ))
-            tname = sword_tex[0][0] if sword_tex else ""
+            tname = wtex[min(tid, len(wtex) - 1)][0] if wtex else ""
             key = (tname, SUBMESH_HAS_TEXTURE if tname else 0)
-            sbuckets.setdefault(key, [])
+            wbuckets.setdefault(key, [])
             for k in range(vc):
-                if sverts[k][9]:
+                if sv[k][9]:
                     continue
                 if k >= 2:
-                    sbuckets[key].extend(ensure_cw_winding(sverts[k - 2][:9], sverts[k - 1][:9], sverts[k][:9]))
-        stris, snsub, _, _ = write_dmcm_v2(os.path.join(out_dir, "sword.dmcm"), sbuckets)
-        print(f"[SWORD] pw06.pwd (Force Edge) -> assets/dante/sword.dmcm: {stris} tris, {snsub} submeshes")
+                    tri, _ = ensure_cw_winding(sv[k - 2][:9], sv[k - 1][:9], sv[k][:9])
+                    wbuckets[key].extend(tri)
+        wtris, wsub, _, _, _ = write_dmcm_v2(os.path.join(out_dir, f"{out_stem}.dmcm"), wbuckets)
+        print(f"[WEAP]  {rel_path} -> {out_stem}.dmcm ({wtris} tris, {wsub} submeshes)")
+
+    extract_weapon("Pld/pw06.pwd", 0x0, 0, 3, "sword")
+    extract_weapon("Pld/pw01.pws", 0x800, 0, 3, "gun")
 
 
-def extract_room_r002(dmc_data: str, out_dir: str):
-    with open(os.path.join(dmc_data, "Fsd/r002.fsd"), "rb") as f:
+def extract_marionette(dmc_data: str, out_dir: str):
+    p = os.path.join(dmc_data, "Emd/em02.emd")
+    if not os.path.exists(p):
+        return
+    with open(p, "rb") as f:
+        em = f.read()
+    cnt = struct.unpack_from("<I", em, 0x800)[0]
+    offs = list(struct.unpack_from(f"<{cnt}I", em, 0x804))
+    md_s = 0x800 + offs[0]
+    md_e = 0x800 + next((x for x in offs[1:] if x > offs[0]), len(em) - 0x800)
+    t32_s = 0x800 + offs[14]
+    etex = parse_t32_textures(em[t32_s:], out_dir, "mari", max_tex_dim=128)
+    md = em[md_s:md_e]
+    np_ = md[0]
+    scale = 0.002
+
+    min_y = 1e9
+    for i in range(np_):
+        a, ptr, c, d = struct.unpack_from("<4I", md, 8 + i * 16)
+        vc, _ = struct.unpack_from("<HH", md, ptr)
+        op = struct.unpack_from("<I", md, ptr + 4)[0]
+        for k in range(vc):
+            _, py, _ = struct.unpack_from("<3f", md, op + k * 12)
+            if py * scale < min_y:
+                min_y = py * scale
+    y_shift = -min_y if min_y < 1e8 else 0.0
+
+    buckets = {}
+    for i in range(np_):
+        a, ptr, c, d = struct.unpack_from("<4I", md, 8 + i * 16)
+        vc, tid = struct.unpack_from("<HH", md, ptr)
+        op, on, ou, oc, os_ = struct.unpack_from("<5I", md, ptr + 4)
+        ev = []
+        for k in range(vc):
+            px, py, pz = struct.unpack_from("<3f", md, op + k * 12)
+            nx, ny, nz = struct.unpack_from("<3f", md, on + k * 12)
+            u16, v16 = struct.unpack_from("<HH", md, ou + k * 4)
+            st_w = struct.unpack_from("<H", md, os_ + k * 2)[0]
+            ev.append((
+                u16 / 4096.0, v16 / 4096.0,
+                pack_abgr8888(255, 255, 255, 255),
+                nx, ny, nz,
+                px * scale, py * scale + y_shift, pz * scale,
+                (st_w & 0x8000) != 0,
+            ))
+        tname = etex[min(tid, len(etex) - 1)][0] if etex else ""
+        key = (tname, SUBMESH_HAS_TEXTURE if tname else 0)
+        buckets.setdefault(key, [])
+        for k in range(vc):
+            if ev[k][9]:
+                continue
+            if k >= 2:
+                tri, _ = ensure_cw_winding(ev[k - 2][:9], ev[k - 1][:9], ev[k][:9])
+                buckets[key].extend(tri)
+
+    tris, nsub, bmin, bmax, _ = write_dmcm_v2(os.path.join(out_dir, "marionette.dmcm"), buckets)
+    print(f"[ENEMY] Emd/em02.emd -> marionette.dmcm: {tris} tris, {nsub} submeshes, Y=[{bmin[1]:.2f}..{bmax[1]:.2f}m]")
+
+
+def extract_fsd_room(dmc_data: str, fsd_name: str, out_dir: str, room_id: str, target_room_idx: int, max_tex_dim: int = 128):
+    with open(os.path.join(dmc_data, "Fsd", fsd_name), "rb") as f:
         fsd = f.read()
+    cnt = struct.unpack_from("<I", fsd, 0x800)[0]
+    offs = list(struct.unpack_from(f"<{cnt}I", fsd, 0x804))
+    rm_s = 0x800 + offs[14]
+    rm_e = 0x800 + next((x for x in offs[15:] if x > offs[14]), len(fsd) - 0x800)
+    t32_s = 0x800 + offs[27]
 
-    # Extrai texturas reais da sala r002 (subfile 27 @ 0x3de700)
-    rt32 = fsd[0x3DE700:]
-    tex_files = parse_t32_textures(rt32, out_dir, "r002")
-    print(f"[ROOM]  Extraidas {len(tex_files)} texturas PS2 da sala r002")
-
-    # Extrai geometria real da sala r002 (subfile 14 @ 0xfa80)
-    rm = fsd[0xFA80:0x175E70]
+    tex_files = parse_t32_textures(fsd[t32_s:], out_dir, room_id, max_tex_dim=max_tex_dim)
+    rm = fsd[rm_s:rm_e]
     w0 = struct.unpack_from("<I", rm, 0)[0]
     n_parts = w0 & 0xFFFF
     scale = 0.002
 
     buckets = {}
+    up_y = Counter()
     for i in range(n_parts):
         a, ptr, c, d = struct.unpack_from("<4I", rm, 8 + i * 32)
-        vc_hdr = a >> 16
-        if ptr == 0 or ptr + 32 >= len(rm) or vc_hdr == 0:
+        if ptr == 0 or ptr + 32 >= len(rm) or (a >> 16) == 0:
             continue
         vc, tid = struct.unpack_from("<HH", rm, ptr)
         if vc < 3 or vc > 4096:
             continue
-
         pos_off = ptr + 0x20
         pos_sz = ((vc * 12 + 15) // 16) * 16
         nrm_off = pos_off + pos_sz
-        nrm_sz = pos_sz
-        uv_off = nrm_off + nrm_sz
-        uv_sz = ((vc * 4 + 15) // 16) * 16
-        col_off = uv_off + uv_sz
+        uv_off = nrm_off + pos_sz
+        col_off = uv_off + ((vc * 4 + 15) // 16) * 16
         if col_off + vc * 4 > len(rm):
             continue
 
         tname = tex_files[tid][0] if tid < len(tex_files) else (tex_files[0][0] if tex_files else "")
         key = (tname, (SUBMESH_HAS_TEXTURE if tname else 0) | SUBMESH_UNLIT)
-        if key not in buckets:
-            buckets[key] = []
+        buckets.setdefault(key, [])
         dst = buckets[key]
 
         verts = []
@@ -541,63 +827,74 @@ def extract_room_r002(dmc_data: str, out_dir: str):
             nx, ny, nz = struct.unpack_from("<3f", rm, nrm_off + k * 12)
             u16, v16 = struct.unpack_from("<HH", rm, uv_off + k * 4)
             r, g, b, flg = rm[col_off + k * 4 : col_off + k * 4 + 4]
-            # PS2 vertex lighting 0..128 -> PSP 0..255 com ganho fiel ao GS
-            col = pack_abgr8888(min(255, int(r * 2.4)), min(255, int(g * 2.4)), min(255, int(b * 2.4)), 255)
+            col = pack_abgr8888(
+                min(255, max(58, int(r * 2.4))),
+                min(255, max(54, int(g * 2.4))),
+                min(255, max(62, int(b * 2.4))),
+                255,
+            )
+            sy = py * scale
+            if ny > 0.7:
+                up_y[round(sy, 1)] += 1
             verts.append((
                 u16 / 4096.0, v16 / 4096.0, col,
                 nx, ny, nz,
-                px * scale, py * scale, pz * scale,
+                px * scale, sy, pz * scale,
                 flg,
             ))
 
         for k in range(2, vc):
             flg = verts[k][9]
-            if flg == 6:  # ADC no-kick (inicio de nova strip)
+            if flg == 6:
                 continue
             v0, v1, v2 = verts[k - 2][:9], verts[k - 1][:9], verts[k][:9]
-            # Verificado: flg==4 ja e CW (cross.dot(N) < 0), flg==5 precisa trocar v1/v2
             if flg == 4:
                 dst.extend((v0, v1, v2))
             else:
                 dst.extend((v0, v2, v1))
 
-    tris, nsub, bmin, bmax = write_dmcm_v2(os.path.join(out_dir, "room.dmcm"), buckets)
-    print(f"[ROOM]  r002.fsd -> assets/rooms/r000_hall/room.dmcm: {tris} tris, {nsub} submeshes")
-    print(f"        Bounds: X=[{bmin[0]:.2f}..{bmax[0]:.2f}] Y=[{bmin[1]:.2f}..{bmax[1]:.2f}] Z=[{bmin[2]:.2f}..{bmax[2]:.2f}]")
+    tris, nsub, bmin, bmax, _ = write_dmcm_v2(os.path.join(out_dir, "room.dmcm"), buckets)
+    floor_y = up_y.most_common(1)[0][0] if up_y else 0.0
+    cx = (bmin[0] + bmax[0]) * 0.5
+    cz = (bmin[2] + bmax[2]) * 0.5
+    rx = min(6.5, (bmax[0] - bmin[0]) * 0.35)
+    rz = min(6.5, (bmax[2] - bmin[2]) * 0.35)
 
-    # Calibra room.cfg no piso real (Y = 0.0) com cameras internas limpas de r002.fsd
+    rel_model = f"assets/rooms/{os.path.basename(out_dir)}/room.dmcm"
     cfg_path = os.path.join(out_dir, "room.cfg")
     with open(cfg_path, "w", encoding="utf-8") as f:
-        f.write("""# Sala real extraida de Devil May Cry 1 (USA) - Fsd/r002.fsd
-room_name r002_mallet
-model assets/rooms/r000_hall/room.dmcm
-spawn 0.00 0.00 1.00 3.14159
-bounds -5.50 0.00 -4.10 5.50 4.50 4.10
+        f.write(f"""# Sala real extraida de Devil May Cry 1 (USA) - Fsd/{fsd_name}
+room_name {room_id}
+model {rel_model}
+spawn {cx:.2f} {floor_y:.2f} {cz + 1.2:.2f} 3.14159
+bounds {cx - rx:.2f} {floor_y:.2f} {cz - rz:.2f} {cx + rx:.2f} {floor_y + 5.0:.2f} {cz + rz:.2f}
+door {cx:.2f} {floor_y:.2f} {cz - rz + 0.55:.2f} 1.35 {target_room_idx}
 
-fog 12 10 16 10.0 46.0
-ambient 160 154 168
-light0 0.00 3.80 0.50 255 232 205
-light1 -0.40 0.85 0.35 160 170 215
+fog 12 10 18 9.0 48.0
+ambient 165 160 175
+light0 {cx:.2f} {floor_y + 3.6:.2f} {cz + 0.5:.2f} 255 235 210
+light1 -0.40 0.85 0.35 165 175 220
 
-# Cameras fixas calibradas no piso real (Y = 0.0) de r002.fsd
-cam -6.00 -1.20  6.00  4.60   0.00  2.20  3.60   0.00  1.00  0.00  56.0
-cam -6.00 -4.60  6.00 -1.20  -3.60  2.20 -3.20   0.00  1.00 -1.00  58.0
-cam  2.00 -1.20  6.00  4.60   3.80  2.10  2.40   0.00  1.00  0.00  58.0
+cam {cx - rx:.2f} {cz - 1.2:.2f} {cx + rx:.2f} {cz + rz:.2f}   {cx:.2f} {floor_y + 2.3:.2f} {cz + 3.8:.2f}   {cx:.2f} {floor_y + 1.0:.2f} {cz:.2f}  55.0
+cam {cx - rx:.2f} {cz - rz:.2f} {cx + rx:.2f} {cz - 1.2:.2f}   {cx - 3.0:.2f} {floor_y + 2.3:.2f} {cz - 3.4:.2f}   {cx:.2f} {floor_y + 1.0:.2f} {cz - 1.0:.2f}  57.0
+cam {cx + 1.4:.2f} {cz - 1.2:.2f} {cx + rx:.2f} {cz + rz:.2f}   {cx + 3.4:.2f} {floor_y + 2.1:.2f} {cz + 2.5:.2f}   {cx:.2f} {floor_y + 1.0:.2f} {cz:.2f}  58.0
 """)
-    print(f"[ROOM]  Gerado {cfg_path} calibrado no piso Y=0.00")
+    print(f"[ROOM]  Fsd/{fsd_name} -> {rel_model}: {tris} tris, {nsub} submeshes, {len(tex_files)} tex (PSMT4+8), floorY={floor_y:.2f}")
 
 
 def main():
     dmc_data = sys.argv[1] if len(sys.argv) > 1 else "/mnt/c/Users/Gustavo Bispo/Downloads/Devil May Cry (USA)/data"
     proj_assets = sys.argv[2] if len(sys.argv) > 2 else "/home/gustavo_bispo/projetos/dmc_psp/assets"
 
-    print(f"=== Extraindo assets reais do DMC1 (PS2) de: {dmc_data} ===")
+    print(f"=== Extraindo TODOS os assets reais do DMC1 (PS2) de: {dmc_data} ===")
     extract_tm2_to_dmct(os.path.join(dmc_data, "Etc/tle_u.tm2"), os.path.join(proj_assets, "ui/title_bg.dmct"))
     extract_tm2_to_dmct(os.path.join(dmc_data, "Etc/capcom.tm2"), os.path.join(proj_assets, "ui/capcom.dmct"))
-    extract_first_dat_audio(dmc_data, os.path.join(proj_assets, "audio"))
-    extract_dante(dmc_data, os.path.join(proj_assets, "dante"))
-    extract_room_r002(dmc_data, os.path.join(proj_assets, "rooms/r000_hall"))
-    print("=== Extracao concluida com sucesso! ===")
+    extract_all_audio(dmc_data, os.path.join(proj_assets, "audio"))
+    extract_dante_and_weapons(dmc_data, os.path.join(proj_assets, "dante"))
+    extract_marionette(dmc_data, os.path.join(proj_assets, "enemies"))
+    extract_fsd_room(dmc_data, "r100.fsd", os.path.join(proj_assets, "rooms/r000_hall"), "r100_mallet", 1, max_tex_dim=128)
+    extract_fsd_room(dmc_data, "r101.fsd", os.path.join(proj_assets, "rooms/r101_hall"), "r101_hall", 0, max_tex_dim=128)
+    print("=== Extracao completa concluida! ===")
 
 
 if __name__ == "__main__":
