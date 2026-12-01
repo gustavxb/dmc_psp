@@ -286,11 +286,28 @@ int main() {
                 menu.set_screen(dmc::AppScreen::DanteShowcase);
             } else if (cmd == dmc::MenuCommand::ReloadAssets) {
                 const bool was_paused = (menu.screen() == dmc::AppScreen::Paused);
+                const int prev_room = room.room_index();
+                const dmc::Vec3 prev_pos = dante.position();
+                const float prev_yaw = dante.yaw();
                 lock_on.reset();
                 hitstop.reset();
                 load_all_dmc1_assets();
                 if (was_paused) {
-                    enemies.spawn_for_room(room, false, false);
+                    if (prev_room != 0) {
+                        room.release();
+                        renderer.restore_vram_texture_pool(room_vram_mark);
+                        room.load_by_index(prev_room, renderer);
+                        camera.set_zones(room.cameras(), room.camera_count());
+                    }
+                    dante.set_pose(prev_pos, prev_yaw);
+                    camera.snap_to_player(dante.position());
+                    const bool spawn_enemies =
+                        (prev_room == 4) ? (has_rusty_key && !r11c_cleared) :
+                        (prev_room == 5) ? !r11b_cleared : false;
+                    const bool spawn_key = (prev_room == 4) && !has_rusty_key;
+                    enemies.spawn_for_room(room, spawn_enemies, spawn_key);
+                    audio.set_battle_music(enemies.alive_count() > 0);
+                    audio.play(dmc::AudioClip::BgmHall);
                     hud.reset(dante.max_hp());
                 }
             } else if (cmd == dmc::MenuCommand::ReturnTitle) {
@@ -299,11 +316,13 @@ int main() {
                 menu.open_title();
             }
         } else if (scr == dmc::AppScreen::DanteShowcase) {
-            if (pad.is_pressed(PSP_CTRL_START) || pad.is_pressed(PSP_CTRL_SELECT)) {
+            const bool pause_req = pad.is_pressed(PSP_CTRL_START) ||
+                                   (pad.is_pressed(PSP_CTRL_SELECT) && !pad.is_held(PSP_CTRL_LTRIGGER));
+            if (pause_req) {
                 audio.play(dmc::AudioClip::MenuMove);
                 menu.open_pause(dmc::AppScreen::DanteShowcase);
             } else {
-                if (pad.is_pressed(PSP_CTRL_SELECT)) {
+                if (pad.is_pressed(PSP_CTRL_SELECT) && pad.is_held(PSP_CTRL_LTRIGGER)) {
                     if (showcase_dist < 2.0f) showcase_dist = 2.65f;
                     else if (showcase_dist < 3.2f) showcase_dist = 3.80f;
                     else showcase_dist = 1.55f;
@@ -565,7 +584,7 @@ int main() {
 
             const dmc::Vec3 shake = hitstop.shake_offset();
             renderer.begin_frame(bg_col);
-            renderer.set_projection(camera.current_fov(), 0.35f, 65.0f);
+            renderer.set_projection(camera.current_fov(), 0.35f, 110.0f);
             renderer.set_view(camera.current_eye() + shake,
                               camera.current_target() + shake,
                               camera.current_up());

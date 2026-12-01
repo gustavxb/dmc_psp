@@ -516,7 +516,7 @@ void CutsceneManager::render(GuRenderer& r,
             r.draw_raw_5650_fullscreen(tex_5650_);
         }
         if (elapsed_ > 0.6f && elapsed_ < 3.4f) {
-            font::draw_text_shadow(r, "START / X / O: SKIP", 336.0f, 10.0f, 1.15f,
+            font::draw_text_shadow(r, "X OR O: SKIP", 360.0f, 10.0f, 1.15f,
                                    rgba8(225, 220, 232, 195));
         }
         if (fade_alpha_ > 0.005f) {
@@ -549,7 +549,7 @@ void CutsceneManager::render(GuRenderer& r,
         font::draw_text_centered(r, line, 240.0f, 253.0f, 1.25f, rgba8(245, 240, 225, 250));
     }
 
-    font::draw_text_shadow(r, "START / X / O: SKIP", 336.0f, 9.0f, 1.1f, rgba8(190, 185, 200, 185));
+    font::draw_text_shadow(r, "X OR O: SKIP", 360.0f, 9.0f, 1.1f, rgba8(190, 185, 200, 185));
 
     if (fade_alpha_ > 0.005f) {
         const uint8_t a = static_cast<uint8_t>(clampf(fade_alpha_, 0.0f, 1.0f) * 255.0f);

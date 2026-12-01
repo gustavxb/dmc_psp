@@ -28,6 +28,8 @@ assets/**/*.dmv
 *.iso
 *.ISO
 *.dmv
+*.wav
+*.WAV
 *.pss
 *.PSS
 *.ogg

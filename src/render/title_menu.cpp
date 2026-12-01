@@ -336,6 +336,8 @@ void TitleMenu::render_2d(GuRenderer& r,
                 const uint32_t col = sel ? rgba8(255, 248, 240, 255) : rgba8(180, 174, 190, 220);
                 font::draw_text_centered(r, items[i], cx, iy, 1.5f, col);
             }
+            font::draw_text_centered(r, "X: CONFIRM   O / SELECT: RESUME", cx, 232.0f, 1.2f,
+                                     rgba8(215, 205, 140, 235));
             break;
         }
 
@@ -395,7 +397,7 @@ void TitleMenu::render_2d(GuRenderer& r,
                               s.vram_used_kb);
                 font::draw_text_shadow(r, l1, 14.0f, 14.0f, 1.2f, rgba8(170, 240, 190, 235));
                 font::draw_text_shadow(r, l2, 14.0f, 30.0f, 1.2f, rgba8(235, 220, 175, 235));
-                font::draw_text_shadow(r, "L/R:ORBIT  SEL:ZOOM  TRI:COMBO  SQ:GUN  O:ROLL",
+                font::draw_text_shadow(r, "L/R:ORBIT  L1+SEL:ZOOM  SEL:PAUSE  TRI/SQ/O",
                                        14.0f, 46.0f, 1.05f, rgba8(190, 186, 208, 225));
             }
             break;
