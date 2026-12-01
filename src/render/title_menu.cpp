@@ -6,16 +6,11 @@
 #include "core/types.hpp"
 #include "render/font.hpp"
 #include "render/gu_renderer.hpp"
+#include "story/mission.hpp"
 
 namespace dmc {
 
 namespace {
-
-void draw_logo_fallback(GuRenderer& r, float cx, float y, float flash) {
-    r.draw_rect_2d(cx - 196.0f, y + 18.0f, 392.0f, 4.0f, rgba8(170, 22, 30, 200));
-    const uint32_t col = (flash > 0.05f) ? rgba8(255, 230, 230, 255) : rgba8(232, 34, 44, 255);
-    font::draw_text_centered(r, "DEVIL MAY CRY", cx, y, 4.2f, col, rgba8(8, 4, 8, 240));
-}
 
 void draw_status_row(GuRenderer& r, float x, float y, const char* label, const char* path, bool ok) {
     font::draw_text_shadow(r, label, x, y, 1.25f, rgba8(220, 216, 230, 240));
@@ -44,13 +39,15 @@ void TitleMenu::init() {
 }
 
 void TitleMenu::load_ui_assets(GuRenderer& renderer) {
-    capcom_bg_.load_from_file("assets/ui/capcom.dmct", renderer);
-    title_bg_.load_from_file("assets/ui/title_bg.dmct", renderer);
+    // Telas de splash 512x512 (512 KB cada) ficam na RAM de 64 MB para preservar a VRAM de 2 MB
+    capcom_bg_.load_from_file("assets/ui/capcom.dmct", renderer, false);
+    title_bg_.load_from_file("assets/ui/title_bg.dmct", renderer, false);
 }
 
 void TitleMenu::release_ui_assets() {
     capcom_bg_.release();
     title_bg_.release();
+    mission_card_.release();
 }
 
 void TitleMenu::open_title() {
@@ -60,9 +57,22 @@ void TitleMenu::open_title() {
     flash_ = 0.4f;
 }
 
-void TitleMenu::open_mission_intro() {
+bool TitleMenu::open_mission_card(GuRenderer& renderer, int mission_id) {
+    mission_card_.release();
+    mission_id_ = mission_id;
+    const MissionConfig& mc = mission_config(mission_id);
+    if (!mission_card_.load_from_file(mc.card_path, renderer, false)) {
+        return false;
+    }
     screen_ = AppScreen::MissionIntro;
     state_timer_ = 0.0f;
+    card_leaving_ = false;
+    card_leave_t_ = 0.0f;
+    return true;
+}
+
+void TitleMenu::release_mission_card() {
+    mission_card_.release();
 }
 
 void TitleMenu::open_pause(AppScreen return_to) {
@@ -72,9 +82,17 @@ void TitleMenu::open_pause(AppScreen return_to) {
     state_timer_ = 0.0f;
 }
 
-void TitleMenu::open_mission_clear(const MissionResults& results) {
+void TitleMenu::open_mission_clear(GuRenderer& renderer, const MissionResults& results) {
     last_results_ = results;
+    mission_card_.load_from_file("assets/ui/mission_clear.dmct", renderer, false);
     screen_ = AppScreen::MissionClear;
+    state_timer_ = 0.0f;
+}
+
+void TitleMenu::open_game_over(GuRenderer& renderer) {
+    mission_card_.load_from_file("assets/ui/dead.dmct", renderer, false);
+    screen_ = AppScreen::GameOver;
+    cursor_ = 0;
     state_timer_ = 0.0f;
 }
 
@@ -86,7 +104,8 @@ MenuCommand TitleMenu::update(float dt, const InputState& input, AudioEngine& au
 
     const bool up      = input.is_pressed(PSP_CTRL_UP);
     const bool down    = input.is_pressed(PSP_CTRL_DOWN);
-    const bool confirm = input.is_pressed(PSP_CTRL_CROSS) || input.is_pressed(PSP_CTRL_START);
+    const bool confirm = input.is_pressed(PSP_CTRL_CROSS) || input.is_pressed(PSP_CTRL_CIRCLE) ||
+                         input.is_pressed(PSP_CTRL_START);
     const bool back    = input.is_pressed(PSP_CTRL_CIRCLE);
 
     switch (screen_) {
@@ -116,7 +135,7 @@ MenuCommand TitleMenu::update(float dt, const InputState& input, AudioEngine& au
             } else if (confirm) {
                 audio.play(AudioClip::MenuConfirm);
                 if (cursor_ == 0) {
-                    open_mission_intro();
+                    return MenuCommand::StartMission;
                 } else if (cursor_ == 1) {
                     return MenuCommand::EnterShowcase;
                 } else if (cursor_ == 2) {
@@ -129,8 +148,16 @@ MenuCommand TitleMenu::update(float dt, const InputState& input, AudioEngine& au
             break;
 
         case AppScreen::MissionIntro:
-            if (state_timer_ >= 2.2f || (state_timer_ >= 0.40f && confirm)) {
-                return MenuCommand::StartMission;
+            if (!card_leaving_) {
+                if (state_timer_ >= 5.0f || (state_timer_ >= 0.50f && confirm)) {
+                    card_leaving_ = true;
+                    card_leave_t_ = 0.0f;
+                }
+            } else {
+                card_leave_t_ += dt;
+                if (card_leave_t_ >= 0.45f) {
+                    return MenuCommand::MissionCardDone;
+                }
             }
             break;
 
@@ -152,7 +179,7 @@ MenuCommand TitleMenu::update(float dt, const InputState& input, AudioEngine& au
             } else if (down) {
                 cursor_ = (cursor_ + 1) % 4;
                 audio.play(AudioClip::MenuMove);
-            } else if (back || input.is_pressed(PSP_CTRL_START)) {
+            } else if (back || input.is_pressed(PSP_CTRL_START) || input.is_pressed(PSP_CTRL_SELECT)) {
                 audio.play(AudioClip::MenuMove);
                 screen_ = pause_return_;
             } else if (input.is_pressed(PSP_CTRL_CROSS)) {
@@ -167,11 +194,24 @@ MenuCommand TitleMenu::update(float dt, const InputState& input, AudioEngine& au
         case AppScreen::MissionClear:
             if (state_timer_ >= 0.6f && confirm) {
                 audio.play(AudioClip::MenuConfirm);
-                return MenuCommand::ReturnTitle;
+                mission_card_.release();
+                return MenuCommand::MissionClearDone;
+            }
+            break;
+
+        case AppScreen::GameOver:
+            if (up || down) {
+                cursor_ = (cursor_ + 1) % 2;
+                audio.play(AudioClip::MenuMove);
+            } else if (state_timer_ >= 0.8f && confirm) {
+                audio.play(AudioClip::MenuConfirm);
+                mission_card_.release();
+                return (cursor_ == 0) ? MenuCommand::RetryMission : MenuCommand::ReturnTitle;
             }
             break;
 
         case AppScreen::DanteShowcase:
+        case AppScreen::Cutscene:
         case AppScreen::InGame:
             break;
     }
@@ -207,11 +247,9 @@ void TitleMenu::render_2d(GuRenderer& r,
             if (title_bg_.is_valid()) {
                 r.draw_textured_rect_2d(title_bg_, 0.0f, 0.0f, 480.0f, 272.0f,
                                         0.0f, 0.0f, 480.0f, 272.0f);
-            } else {
-                draw_logo_fallback(r, cx, 34.0f, flash_);
             }
             if (std::fmod(elapsed_time, 1.1f) < 0.72f) {
-                font::draw_text_centered(r, "PRESS START BUTTON", cx, 214.0f, 1.8f,
+                font::draw_text_centered(r, "PRESS X OR O", cx, 214.0f, 1.8f,
                                          rgba8(248, 236, 228, 245));
             }
             break;
@@ -221,8 +259,6 @@ void TitleMenu::render_2d(GuRenderer& r,
             if (title_bg_.is_valid()) {
                 r.draw_textured_rect_2d(title_bg_, 0.0f, 0.0f, 480.0f, 272.0f,
                                         0.0f, 0.0f, 480.0f, 272.0f, rgba8(185, 175, 182, 255));
-            } else {
-                draw_logo_fallback(r, cx, 22.0f, flash_);
             }
 
             const float mx = 236.0f;
@@ -245,17 +281,18 @@ void TitleMenu::render_2d(GuRenderer& r,
         }
 
         case AppScreen::MissionIntro: {
-            r.draw_rect_2d(0.0f, 0.0f, 480.0f, 272.0f, rgba8(4, 3, 6, 255));
-            r.draw_rect_2d(36.0f, 114.0f, 408.0f, 3.0f, rgba8(210, 28, 38, 245));
-            r.draw_rect_2d(76.0f, 158.0f, 328.0f, 2.0f, rgba8(140, 22, 30, 190));
-
-            font::draw_text_centered(r, "MISSION 1", cx, 72.0f, 3.6f, rgba8(232, 34, 44, 255));
-            font::draw_text_centered(r, "CURSE OF THE BLOODY PUPPETS", cx, 128.0f, 1.8f,
-                                     rgba8(246, 242, 248, 255));
-            font::draw_text_centered(r, "PURGE MALLET CASTLE", cx, 174.0f, 1.3f,
-                                     rgba8(180, 174, 190, 230));
-            font::draw_text_centered(r, "MISSION START", cx, 228.0f, 1.5f,
-                                     rgba8(255, 210, 120, 220));
+            // Card REAL do PS2 (512x448) mantendo proporcao: 311x272 centralizado, bordas pretas laterais
+            r.draw_rect_2d(0.0f, 0.0f, 480.0f, 272.0f, rgba8(0, 0, 0, 255));
+            if (mission_card_.is_valid()) {
+                r.draw_textured_rect_2d(mission_card_, 84.5f, 0.0f, 311.0f, 272.0f,
+                                        0.0f, 0.0f, 512.0f, 448.0f);
+            }
+            float fade = 0.0f;
+            if (card_leaving_) fade = clampf(card_leave_t_ / 0.45f, 0.0f, 1.0f);
+            else if (state_timer_ < 0.60f) fade = 1.0f - state_timer_ / 0.60f;
+            if (fade > 0.01f) {
+                r.draw_rect_2d(0.0f, 0.0f, 480.0f, 272.0f, rgba8(0, 0, 0, static_cast<uint8_t>(fade * 255.0f)));
+            }
             break;
         }
 
@@ -270,7 +307,7 @@ void TitleMenu::render_2d(GuRenderer& r,
             draw_status_row(r, 16.0f, 100.0f, "SWORD",  "assets/dante/sword.dmcm",         s.sword_model_ok);
             draw_status_row(r, 16.0f, 118.0f, "GUN",    "assets/dante/gun.dmcm",           s.gun_model_ok);
             draw_status_row(r, 16.0f, 136.0f, "ENEMY",  "assets/enemies/marionette.dmcm",  s.enemy_model_ok);
-            draw_status_row(r, 16.0f, 154.0f, "ROOM",   "assets/rooms/r000_hall/room.dmcm",s.room_model_ok);
+            draw_status_row(r, 16.0f, 154.0f, "ROOM",   "assets/rooms/r121_exterior/room.dmcm",s.room_model_ok);
             draw_status_row(r, 16.0f, 172.0f, "VOICE",  "assets/audio/dmc_title.wav",      s.title_voice_ok);
 
             char mem_line[80];
@@ -303,9 +340,14 @@ void TitleMenu::render_2d(GuRenderer& r,
         }
 
         case AppScreen::MissionClear: {
-            r.draw_rect_2d(0.0f, 0.0f, 480.0f, 272.0f, rgba8(6, 4, 10, 235));
-            r.draw_rect_2d(48.0f, 66.0f, 384.0f, 3.0f, rgba8(225, 36, 46, 245));
-            font::draw_text_centered(r, "MISSION CLEAR", cx, 28.0f, 3.4f, rgba8(245, 198, 72, 255));
+            r.draw_rect_2d(0.0f, 0.0f, 480.0f, 272.0f, rgba8(0, 0, 0, 255));
+            if (mission_card_.is_valid()) {
+                r.draw_textured_rect_2d(mission_card_, 0.0f, 0.0f, 480.0f, 272.0f,
+                                        0.0f, 0.0f, 480.0f, 272.0f, rgba8(135, 130, 140, 255));
+            }
+            r.draw_rect_2d(68.0f, 22.0f, 344.0f, 222.0f, rgba8(8, 4, 10, 178));
+            r.draw_rect_2d(68.0f, 66.0f, 344.0f, 3.0f, rgba8(225, 36, 46, 245));
+            font::draw_text_centered(r, "MISSION CLEAR", cx, 28.0f, 3.2f, rgba8(245, 198, 72, 255));
 
             const int secs = static_cast<int>(last_results_.clear_time_sec);
             char time_line[48], style_line[48], orb_line[48];
@@ -313,11 +355,30 @@ void TitleMenu::render_2d(GuRenderer& r,
             std::snprintf(style_line, sizeof(style_line), "BEST STYLE   : %c", rank_char(last_results_.best_style));
             std::snprintf(orb_line, sizeof(orb_line),   "RED ORBS     : %d", last_results_.red_orbs);
 
-            font::draw_text_shadow(r, time_line,  94.0f,  94.0f, 1.9f, rgba8(235, 232, 242, 255));
-            font::draw_text_shadow(r, style_line, 94.0f, 128.0f, 1.9f, rgba8(255, 118, 56, 255));
-            font::draw_text_shadow(r, orb_line,   94.0f, 162.0f, 1.9f, rgba8(245, 58, 66, 255));
-            font::draw_text_centered(r, "PRESS X FOR TITLE SCREEN", cx, 226.0f, 1.6f,
+            font::draw_text_shadow(r, time_line,  94.0f,  94.0f, 1.85f, rgba8(235, 232, 242, 255));
+            font::draw_text_shadow(r, style_line, 94.0f, 128.0f, 1.85f, rgba8(255, 118, 56, 255));
+            font::draw_text_shadow(r, orb_line,   94.0f, 162.0f, 1.85f, rgba8(245, 58, 66, 255));
+            font::draw_text_centered(r, "PRESS X OR O TO CONTINUE", cx, 218.0f, 1.55f,
                                      rgba8(255, 224, 130, 245));
+            break;
+        }
+
+        case AppScreen::GameOver: {
+            r.draw_rect_2d(0.0f, 0.0f, 480.0f, 272.0f, rgba8(8, 2, 4, 255));
+            if (mission_card_.is_valid()) {
+                r.draw_textured_rect_2d(mission_card_, 20.0f, 36.0f, 440.0f, 136.0f,
+                                        0.0f, 0.0f, 480.0f, 272.0f);
+            } else {
+                font::draw_text_centered(r, "YOU ARE DEAD", cx, 78.0f, 3.0f, rgba8(220, 28, 38, 255));
+            }
+            const char* items[2] = {"RETRY MISSION", "TITLE SCREEN"};
+            for (int i = 0; i < 2; ++i) {
+                const float iy = 186.0f + i * 26.0f;
+                const bool sel = (i == cursor_);
+                if (sel) r.draw_rect_2d(140.0f, iy - 4.0f, 200.0f, 20.0f, rgba8(168, 22, 32, 180));
+                font::draw_text_centered(r, items[i], cx, iy, 1.5f,
+                                         sel ? rgba8(255, 248, 240, 255) : rgba8(180, 174, 190, 220));
+            }
             break;
         }
 
@@ -340,6 +401,7 @@ void TitleMenu::render_2d(GuRenderer& r,
             break;
         }
 
+        case AppScreen::Cutscene:
         case AppScreen::InGame:
             break;
     }

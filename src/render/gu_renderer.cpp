@@ -26,12 +26,6 @@ struct TexVertex2D {
     int16_t x, y, z;
 };
 
-struct LitColorVertex {
-    uint32_t color;
-    float nx, ny, nz;
-    float x, y, z;
-};
-
 size_t align_up_16(size_t n) {
     return (n + 15u) & ~static_cast<size_t>(15u);
 }
@@ -44,121 +38,7 @@ uint32_t scale_rgb_color(uint32_t col, float s) {
     return rgba8(static_cast<uint8_t>(r), static_cast<uint8_t>(g), static_cast<uint8_t>(b), a);
 }
 
-// Emite quad em ordem GU_CW visto contra a normal n:
-// (p0,p1,p2,p3) no sentido anti-horario visto da normal -> (p0,p2,p1) + (p0,p3,p2) sao CW.
-void emit_lit_quad_cw(LitColorVertex* dst,
-                      int& idx,
-                      const Vec3& p0,
-                      const Vec3& p1,
-                      const Vec3& p2,
-                      const Vec3& p3,
-                      const Vec3& n,
-                      uint32_t col) {
-    auto put = [&](const Vec3& p) {
-        dst[idx++] = {col, n.x, n.y, n.z, p.x, p.y, p.z};
-    };
-    put(p0); put(p2); put(p1);
-    put(p0); put(p3); put(p2);
-}
-
-void emit_lit_box_cw(LitColorVertex* dst,
-                     int& idx,
-                     float cx, float y0, float cz,
-                     float hx, float h, float hz,
-                     uint32_t col,
-                     bool interior = false) {
-    const float x0 = cx - hx;
-    const float x1 = cx + hx;
-    const float y1 = y0 + h;
-    const float z0 = cz - hz;
-    const float z1 = cz + hz;
-
-    auto quad = [&](const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& d, const Vec3& n) {
-        if (interior) {
-            emit_lit_quad_cw(dst, idx, a, d, c, b, {-n.x, -n.y, -n.z}, col);
-        } else {
-            emit_lit_quad_cw(dst, idx, a, b, c, d, n, col);
-        }
-    };
-
-    // +Z, -Z, +X, -X, +Y
-    quad({x0, y1, z1}, {x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, { 0.0f,  0.0f,  1.0f});
-    quad({x1, y1, z0}, {x1, y0, z0}, {x0, y0, z0}, {x0, y1, z0}, { 0.0f,  0.0f, -1.0f});
-    quad({x1, y1, z1}, {x1, y0, z1}, {x1, y0, z0}, {x1, y1, z0}, { 1.0f,  0.0f,  0.0f});
-    quad({x0, y1, z0}, {x0, y0, z0}, {x0, y0, z1}, {x0, y1, z1}, {-1.0f,  0.0f,  0.0f});
-    quad({x0, y1, z0}, {x0, y1, z1}, {x1, y1, z1}, {x1, y1, z0}, { 0.0f,  1.0f,  0.0f});
-}
-
 } // namespace
-
-void GuRenderer::init_fallback_vram_texture() {
-    // Padrao pedra gotica 32x32 em GU_PSM_T4 (0.5 byte/px = 512 bytes em VRAM) com swizzle 16x8
-    constexpr unsigned int kW = 32;
-    constexpr unsigned int kH = 32;
-    constexpr unsigned int kRowBytes = kW / 2u; // 16 bytes
-    constexpr size_t kTexBytes = kRowBytes * kH; // 512 bytes
-
-    if (vram_tex_offset_ + kTexBytes > VramStats::kVramTotalBytes) {
-        return;
-    }
-
-    fallback_tex_vram_ = reinterpret_cast<void*>(vram_base_ + vram_tex_offset_);
-    vram_tex_offset_ += align_up_16(kTexBytes);
-    vram_.system_buffers_bytes += align_up_16(kTexBytes);
-
-    uint8_t linear[kTexBytes]{};
-    for (unsigned int y = 0; y < kH; ++y) {
-        for (unsigned int x = 0; x < kW; x += 2) {
-            auto texel_idx = [&](unsigned int px, unsigned int py) -> uint8_t {
-                const bool seam = ((px & 15u) == 0u) || ((py & 15u) == 0u);
-                if (seam) return 1u;
-                const uint8_t brick = (((px >> 4) + (py >> 4)) & 1u) ? 5u : 8u;
-                const uint8_t grain = static_cast<uint8_t>(((px * 7u + py * 13u) & 3u));
-                return static_cast<uint8_t>(brick + grain);
-            };
-            const uint8_t lo = texel_idx(x, y) & 0x0Fu;
-            const uint8_t hi = texel_idx(x + 1u, y) & 0x0Fu;
-            linear[y * kRowBytes + (x >> 1)] = static_cast<uint8_t>((hi << 4) | lo);
-        }
-    }
-
-    uint8_t swizzled[kTexBytes]{};
-    swizzle_texture_16x8(swizzled, linear, kRowBytes, kH);
-    auto* vram_dst = reinterpret_cast<uint8_t*>(fallback_tex_vram_);
-    for (size_t i = 0; i < kTexBytes; ++i) {
-        vram_dst[i] = swizzled[i];
-    }
-
-    if (!fallback_clut_) {
-        fallback_clut_ = memalign(16, 16u * 4u);
-    }
-    if (fallback_clut_) {
-        auto* clut = static_cast<uint32_t*>(fallback_clut_);
-        for (int i = 0; i < 16; ++i) {
-            const uint8_t shade = static_cast<uint8_t>(42 + i * 11);
-            clut[i] = rgba8(shade, static_cast<uint8_t>(shade - 4), static_cast<uint8_t>(shade + 8), 255);
-        }
-        clut[1] = rgba8(28, 22, 34, 255); // Rejunte escuro de pedra
-        sceKernelDcacheWritebackRange(fallback_clut_, 16u * 4u);
-    }
-}
-
-void GuRenderer::bind_fallback_texture() {
-    if (!fallback_tex_vram_ || !fallback_clut_) {
-        sceGuDisable(GU_TEXTURE_2D);
-        return;
-    }
-    sceGuEnable(GU_TEXTURE_2D);
-    sceGuClutMode(GU_PSM_8888, 0, 0x0F, 0);
-    sceGuClutLoad(2, fallback_clut_);
-    sceGuTexMode(GU_PSM_T4, 0, 0, GU_TRUE);
-    sceGuTexImage(0, 32, 32, 32, fallback_tex_vram_);
-    sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);
-    sceGuTexFilter(GU_LINEAR, GU_LINEAR);
-    sceGuTexWrap(GU_REPEAT, GU_REPEAT);
-    sceGuTexScale(1.0f, 1.0f);
-    sceGuTexOffset(0.0f, 0.0f);
-}
 
 void GuRenderer::init() {
     if (initialized_) return;
@@ -173,12 +53,8 @@ void GuRenderer::init() {
     vram_.system_buffers_bytes = align_up_16(single_buf * 3u);
     vram_.texture_bytes = 0;
     vram_.vram_texture_count = 0;
-    vram_.ram_fallback_count = 0;
-    vram_.ram_fallback_bytes = 0;
     vram_base_ = reinterpret_cast<uintptr_t>(sceGeEdramGetAddr());
     vram_tex_offset_ = vram_.system_buffers_bytes;
-
-    init_fallback_vram_texture();
     vram_pool_start_ = vram_tex_offset_;
 
     sceGuInit();
@@ -205,7 +81,7 @@ void GuRenderer::init() {
     sceGuDisable(GU_TEXTURE_2D);
 
     sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
-    sceGuAlphaFunc(GU_GREATER, 16, 0xFF);
+    sceGuAlphaFunc(GU_GREATER, 32, 0xFF);
 
     sceGuFinish();
     sceGuSync(GU_SYNC_FINISH, GU_SYNC_WHAT_DONE);
@@ -218,11 +94,6 @@ void GuRenderer::init() {
 void GuRenderer::shutdown() {
     if (!initialized_) return;
     sceGuTerm();
-    if (fallback_clut_) {
-        std::free(fallback_clut_);
-        fallback_clut_ = nullptr;
-    }
-    fallback_tex_vram_ = nullptr;
     initialized_ = false;
 }
 
@@ -234,7 +105,9 @@ void GuRenderer::begin_frame(uint32_t clear_color) {
 
     sceGuEnable(GU_DEPTH_TEST);
     sceGuDepthMask(GU_FALSE);
+    sceGuFrontFace(GU_CW);
     sceGuEnable(GU_CULL_FACE);
+    sceGuEnable(GU_CLIP_PLANES);
     sceGuDisable(GU_BLEND);
     sceGuDisable(GU_ALPHA_TEST);
     sceGuDisable(GU_TEXTURE_2D);
@@ -304,29 +177,17 @@ void GuRenderer::set_view(const Vec3& eye, const Vec3& target, const Vec3& up) {
     sceGumLookAt(&v_eye, &v_target, &v_up);
 }
 
-void GuRenderer::draw_model(const Model& model,
-                            const Vec3& pos,
-                            const Vec3& rot_rad,
-                            const Vec3& scale,
-                            uint32_t ambient_override) {
-    if (!model.is_loaded()) return;
-
+void GuRenderer::draw_model_submeshes(const Model& model,
+                                      uint32_t ambient_override,
+                                      bool world_static) {
     sceGuDisable(GU_BLEND);
     sceGuDepthMask(GU_FALSE);
+    sceGuFrontFace(GU_CW);
+    sceGuEnable(GU_CLIP_PLANES);
 
     if (ambient_override != 0xFFFFFFFF) {
         sceGuAmbient(ambient_override);
     }
-
-    sceGumMatrixMode(GU_MODEL);
-    sceGumLoadIdentity();
-
-    ScePspFVector3 t{pos.x, pos.y, pos.z};
-    ScePspFVector3 r{rot_rad.x, rot_rad.y, rot_rad.z};
-    ScePspFVector3 s{scale.x, scale.y, scale.z};
-    sceGumTranslate(&t);
-    sceGumRotateXYZ(&r);
-    sceGumScale(&s);
 
     const bool compact16 = model.is_compact16();
     if (compact16) {
@@ -336,11 +197,6 @@ void GuRenderer::draw_model(const Model& model,
         sceGumTranslate(&qc);
         sceGumScale(&qsv);
     }
-
-    const bool world_static =
-        (pos.x == 0.0f && pos.y == 0.0f && pos.z == 0.0f &&
-         rot_rad.x == 0.0f && rot_rad.y == 0.0f && rot_rad.z == 0.0f &&
-         scale.x == 1.0f && scale.y == 1.0f && scale.z == 1.0f);
 
     const TexturedVertex* base_f36 = model.vertices();
     const CompactVertex16* base_c16 = model.compact_vertices();
@@ -359,13 +215,6 @@ void GuRenderer::draw_model(const Model& model,
         const Texture* tex = model.texture_for_submesh(i);
         if (tex && tex->is_valid()) {
             bind_texture(*tex);
-            if (compact16) {
-                sceGuTexScale(model.uv_scale().x, model.uv_scale().y);
-                sceGuTexOffset(model.uv_offset().x, model.uv_offset().y);
-            }
-        } else if (sm.flags & kSubmeshHasTexture) {
-            // Fallback automatico: textura de pedra swizzled na VRAM se o .dmct estiver ausente
-            bind_fallback_texture();
             if (compact16) {
                 sceGuTexScale(model.uv_scale().x, model.uv_scale().y);
                 sceGuTexOffset(model.uv_offset().x, model.uv_offset().y);
@@ -423,122 +272,38 @@ void GuRenderer::draw_model(const Model& model,
     sceGuDisable(GU_TEXTURE_2D);
 }
 
-void GuRenderer::draw_fallback_room(const AABB& bounds, const Vec3& door_pos, bool has_door) {
-    // Fallback automatico do Salao de Mallet Island quando room.dmcm esta ausente:
-    // Piso em pedra (1 quad) + tapete carmesim (1 quad) + paredes internas (4 quads = 24 v) +
-    // 4 pilares goticos (4 * 30 v = 120 v) + arco da porta (30 v).
-    const float x0 = bounds.min.x;
-    const float x1 = bounds.max.x;
-    const float y0 = bounds.min.y;
-    const float z0 = bounds.min.z;
-    const float z1 = bounds.max.z;
-    const float cx = (x0 + x1) * 0.5f;
-    const float cz = (z0 + z1) * 0.5f;
-    const float wall_h = 4.6f;
-
-    constexpr int kMaxVerts = 6 + 6 + 24 + 4 * 30 + 30; // 186 vertices
-    auto* verts = static_cast<LitColorVertex*>(sceGuGetMemory(kMaxVerts * sizeof(LitColorVertex)));
-    int idx = 0;
-
-    // Piso de pedra escura gotica
-    const uint32_t floor_col = rgba8(92, 86, 102);
-    emit_lit_quad_cw(verts, idx,
-                     {x0, y0, z0}, {x0, y0, z1}, {x1, y0, z1}, {x1, y0, z0},
-                     {0.0f, 1.0f, 0.0f}, floor_col);
-
-    // Tapete carmesim central do DMC1
-    const uint32_t carpet_col = rgba8(138, 28, 36);
-    const float cw = 1.25f;
-    emit_lit_quad_cw(verts, idx,
-                     {cx - cw, y0 + 0.01f, z0 + 0.4f},
-                     {cx - cw, y0 + 0.01f, z1 - 0.4f},
-                     {cx + cw, y0 + 0.01f, z1 - 0.4f},
-                     {cx + cw, y0 + 0.01f, z0 + 0.4f},
-                     {0.0f, 1.0f, 0.0f}, carpet_col);
-
-    // 4 paredes internas sombrias
-    const uint32_t wall_col = rgba8(68, 62, 78);
-    emit_lit_quad_cw(verts, idx, {x0, y0 + wall_h, z0}, {x0, y0, z0}, {x1, y0, z0}, {x1, y0 + wall_h, z0},
-                     {0.0f, 0.0f, 1.0f}, wall_col);
-    emit_lit_quad_cw(verts, idx, {x1, y0 + wall_h, z1}, {x1, y0, z1}, {x0, y0, z1}, {x0, y0 + wall_h, z1},
-                     {0.0f, 0.0f, -1.0f}, wall_col);
-    emit_lit_quad_cw(verts, idx, {x0, y0 + wall_h, z1}, {x0, y0, z1}, {x0, y0, z0}, {x0, y0 + wall_h, z0},
-                     {1.0f, 0.0f, 0.0f}, wall_col);
-    emit_lit_quad_cw(verts, idx, {x1, y0 + wall_h, z0}, {x1, y0, z0}, {x1, y0, z1}, {x1, y0 + wall_h, z1},
-                     {-1.0f, 0.0f, 0.0f}, wall_col);
-
-    // 4 colunas goticas nos cantos internos
-    const uint32_t pillar_col = rgba8(108, 100, 118);
-    const float px_off = (x1 - x0) * 0.30f;
-    const float pz_off = (z1 - z0) * 0.28f;
-    const Vec3 pillars[4] = {
-        {cx - px_off, y0, cz - pz_off},
-        {cx + px_off, y0, cz - pz_off},
-        {cx - px_off, y0, cz + pz_off},
-        {cx + px_off, y0, cz + pz_off},
-    };
-    for (int i = 0; i < 4; ++i) {
-        emit_lit_box_cw(verts, idx, pillars[i].x, y0, pillars[i].z, 0.32f, wall_h, 0.32f, pillar_col, false);
-    }
-
-    if (has_door) {
-        emit_lit_box_cw(verts, idx, door_pos.x, y0, door_pos.z, 0.85f, 2.35f, 0.14f, rgba8(120, 30, 38), false);
-    }
-
-    sceGuDisable(GU_TEXTURE_2D);
-    sceGuDisable(GU_BLEND);
-    sceGuDisable(GU_ALPHA_TEST);
-    sceGuEnable(GU_CULL_FACE);
-    sceGuEnable(GU_LIGHTING);
-    sceGuDepthMask(GU_FALSE);
+void GuRenderer::draw_model(const Model& model,
+                            const Vec3& pos,
+                            const Vec3& rot_rad,
+                            const Vec3& scale,
+                            uint32_t ambient_override) {
+    if (!model.is_loaded()) return;
 
     sceGumMatrixMode(GU_MODEL);
     sceGumLoadIdentity();
-    sceGumDrawArray(
-        GU_TRIANGLES,
-        GU_COLOR_8888 | GU_NORMAL_32BITF | GU_VERTEX_32BITF | GU_TRANSFORM_3D,
-        idx,
-        nullptr,
-        verts
-    );
-}
 
-void GuRenderer::draw_fallback_entity(const Vec3& pos,
-                                      float yaw,
-                                      float height,
-                                      float radius,
-                                      uint32_t body_color,
-                                      uint32_t accent_color) {
-    // Silhueta sombreada de fallback (tronco + ombros + cabeca/cabelo = 3 * 30 = 90 vertices)
-    constexpr int kVerts = 3 * 30;
-    auto* verts = static_cast<LitColorVertex*>(sceGuGetMemory(kVerts * sizeof(LitColorVertex)));
-    int idx = 0;
-
-    emit_lit_box_cw(verts, idx, 0.0f, 0.0f, 0.0f, radius * 0.82f, height * 0.72f, radius * 0.56f, body_color, false);
-    emit_lit_box_cw(verts, idx, 0.0f, height * 0.54f, 0.0f, radius * 1.15f, height * 0.18f, radius * 0.50f, body_color, false);
-    emit_lit_box_cw(verts, idx, 0.0f, height * 0.74f, 0.0f, radius * 0.46f, height * 0.24f, radius * 0.46f, accent_color, false);
-
-    sceGuDisable(GU_TEXTURE_2D);
-    sceGuDisable(GU_BLEND);
-    sceGuDisable(GU_ALPHA_TEST);
-    sceGuEnable(GU_CULL_FACE);
-    sceGuEnable(GU_LIGHTING);
-    sceGuDepthMask(GU_FALSE);
-
-    sceGumMatrixMode(GU_MODEL);
-    sceGumLoadIdentity();
     ScePspFVector3 t{pos.x, pos.y, pos.z};
-    ScePspFVector3 r{0.0f, yaw, 0.0f};
+    ScePspFVector3 r{rot_rad.x, rot_rad.y, rot_rad.z};
+    ScePspFVector3 s{scale.x, scale.y, scale.z};
     sceGumTranslate(&t);
     sceGumRotateXYZ(&r);
+    sceGumScale(&s);
 
-    sceGumDrawArray(
-        GU_TRIANGLES,
-        GU_COLOR_8888 | GU_NORMAL_32BITF | GU_VERTEX_32BITF | GU_TRANSFORM_3D,
-        idx,
-        nullptr,
-        verts
-    );
+    const bool world_static =
+        (pos.x == 0.0f && pos.y == 0.0f && pos.z == 0.0f &&
+         rot_rad.x == 0.0f && rot_rad.y == 0.0f && rot_rad.z == 0.0f &&
+         scale.x == 1.0f && scale.y == 1.0f && scale.z == 1.0f);
+    draw_model_submeshes(model, ambient_override, world_static);
+}
+
+void GuRenderer::draw_model_matrix(const Model& model,
+                                   const ScePspFMatrix4& world_mtx,
+                                   uint32_t ambient_override) {
+    if (!model.is_loaded()) return;
+
+    sceGumMatrixMode(GU_MODEL);
+    sceGumLoadMatrix(&world_mtx);
+    draw_model_submeshes(model, ambient_override, false);
 }
 
 void GuRenderer::draw_lines_3d(const LineVertex* verts, int vertex_count,
@@ -568,7 +333,7 @@ void GuRenderer::draw_lines_3d(const LineVertex* verts, int vertex_count,
 
 void GuRenderer::draw_color_tris(const LineVertex* verts, int vertex_count,
                                  const Vec3& pos, const Vec3& rot_rad,
-                                 const Vec3& scale, bool additive_blend) {
+                                 const Vec3& scale, bool additive_blend, bool alpha_blend) {
     if (!verts || vertex_count <= 0) return;
 
     sceGuDisable(GU_LIGHTING);
@@ -576,6 +341,11 @@ void GuRenderer::draw_color_tris(const LineVertex* verts, int vertex_count,
     if (additive_blend) {
         sceGuEnable(GU_BLEND);
         sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_FIX, 0, 0x00FFFFFF);
+        sceGuDepthMask(GU_TRUE);
+        sceGuDisable(GU_CULL_FACE);
+    } else if (alpha_blend) {
+        sceGuEnable(GU_BLEND);
+        sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
         sceGuDepthMask(GU_TRUE);
         sceGuDisable(GU_CULL_FACE);
     } else {
@@ -602,7 +372,7 @@ void GuRenderer::draw_color_tris(const LineVertex* verts, int vertex_count,
         verts
     );
 
-    if (additive_blend) {
+    if (additive_blend || alpha_blend) {
         sceGuEnable(GU_CULL_FACE);
         sceGuDepthMask(GU_FALSE);
         sceGuDisable(GU_BLEND);
@@ -638,26 +408,48 @@ void GuRenderer::draw_rect_2d(float x, float y, float w, float h, uint32_t color
     sceGuDrawArray(GU_SPRITES, GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D, 2, nullptr, verts);
 }
 
-void GuRenderer::draw_diamond_2d(float cx, float cy, float rx, float ry, uint32_t color) {
-    if (rx <= 0.0f || ry <= 0.0f) return;
+void GuRenderer::draw_raw_5650_fullscreen(const void* pixels_512x272) {
+    if (!pixels_512x272) return;
 
-    auto* verts = static_cast<Vertex2D*>(sceGuGetMemory(6 * sizeof(Vertex2D)));
-    const int16_t ix = static_cast<int16_t>(cx);
-    const int16_t iy = static_cast<int16_t>(cy);
-    const int16_t x0 = static_cast<int16_t>(cx - rx);
-    const int16_t x1 = static_cast<int16_t>(cx + rx);
-    const int16_t y0 = static_cast<int16_t>(cy - ry);
-    const int16_t y1 = static_cast<int16_t>(cy + ry);
+    sceGuDisable(GU_BLEND);
+    sceGuEnable(GU_TEXTURE_2D);
+    sceGuTexMode(GU_PSM_5650, 0, 0, GU_FALSE);
+    sceGuTexImage(0, 512, 512, 512, pixels_512x272);
+    sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGB);
+    sceGuTexFilter(GU_LINEAR, GU_LINEAR);
+    sceGuTexWrap(GU_CLAMP, GU_CLAMP);
+    sceGuTexScale(1.0f, 1.0f);
+    sceGuTexOffset(0.0f, 0.0f);
 
-    verts[0] = {color, ix, y0, 0};
-    verts[1] = {color, x1, iy, 0};
-    verts[2] = {color, x0, iy, 0};
-    verts[3] = {color, x0, iy, 0};
-    verts[4] = {color, x1, iy, 0};
-    verts[5] = {color, ix, y1, 0};
+    const float slice_w = 64.0f;
+    float cur_x = 0.0f;
+    while (cur_x < static_cast<float>(kScrWidth)) {
+        const float next_x = (cur_x + slice_w < static_cast<float>(kScrWidth))
+            ? (cur_x + slice_w)
+            : static_cast<float>(kScrWidth);
+
+        auto* verts = static_cast<TexVertex2D*>(sceGuGetMemory(2 * sizeof(TexVertex2D)));
+        verts[0].u = static_cast<int16_t>(cur_x);
+        verts[0].v = 0;
+        verts[0].color = 0xFFFFFFFF;
+        verts[0].x = static_cast<int16_t>(cur_x);
+        verts[0].y = 0;
+        verts[0].z = 0;
+
+        verts[1].u = static_cast<int16_t>(next_x);
+        verts[1].v = static_cast<int16_t>(kScrHeight);
+        verts[1].color = 0xFFFFFFFF;
+        verts[1].x = static_cast<int16_t>(next_x);
+        verts[1].y = static_cast<int16_t>(kScrHeight);
+        verts[1].z = 0;
+
+        sceGuDrawArray(GU_SPRITES, GU_TEXTURE_16BIT | GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D,
+                       2, nullptr, verts);
+        cur_x = next_x;
+    }
 
     sceGuDisable(GU_TEXTURE_2D);
-    sceGuDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D, 6, nullptr, verts);
+    sceGuEnable(GU_BLEND);
 }
 
 void GuRenderer::draw_textured_rect_2d(const Texture& tex,
@@ -667,6 +459,7 @@ void GuRenderer::draw_textured_rect_2d(const Texture& tex,
     if (!tex.is_valid() || w <= 0.0f || h <= 0.0f) return;
 
     bind_texture(tex);
+    sceGuTexWrap(GU_CLAMP, GU_CLAMP);
     sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);
 
     const float slice_w = 64.0f;
@@ -728,17 +521,10 @@ void* GuRenderer::alloc_vram_bytes(size_t bytes) {
     return ptr;
 }
 
-void GuRenderer::note_ram_texture_fallback(size_t bytes) {
-    ++vram_.ram_fallback_count;
-    vram_.ram_fallback_bytes += bytes;
-}
-
 void GuRenderer::reset_vram_texture_pool() {
     vram_tex_offset_ = vram_pool_start_;
     vram_.texture_bytes = 0;
     vram_.vram_texture_count = 0;
-    vram_.ram_fallback_count = 0;
-    vram_.ram_fallback_bytes = 0;
 }
 
 void GuRenderer::restore_vram_texture_pool(const VramPoolMark& mark) {
@@ -752,8 +538,6 @@ void GuRenderer::restore_vram_texture_pool(const VramPoolMark& mark) {
     vram_tex_offset_ = off;
     vram_.texture_bytes = off - vram_pool_start_;
     vram_.vram_texture_count = (mark.vram_texture_count >= 0) ? mark.vram_texture_count : 0;
-    vram_.ram_fallback_count = (mark.ram_fallback_count >= 0) ? mark.ram_fallback_count : 0;
-    vram_.ram_fallback_bytes = mark.ram_fallback_bytes;
 }
 
 } // namespace dmc

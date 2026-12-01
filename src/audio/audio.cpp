@@ -11,7 +11,7 @@ namespace dmc {
 
 namespace {
 
-constexpr int kBufFrames = 512;
+constexpr int kBufFrames = PSP_AUDIO_SAMPLE_ALIGN(1024);
 
 SceUID open_asset_ro(const char* rel_path) {
     char full[256];
@@ -475,6 +475,22 @@ void AudioEngine::stop_bgm_stream() {
     unlock_audio();
 }
 
+void AudioEngine::set_battle_music(bool battle) {
+    if (battle == battle_bgm_active_ && bgm_stream_loaded_) {
+        if (!bgm_stream_.playing) play(AudioClip::BgmHall);
+        return;
+    }
+    const char* target = battle ? "assets/bgm/bgm_battle.ogg" : "assets/bgm/bgm_hall.ogg";
+    if (play_bgm_stream(target, true)) {
+        battle_bgm_active_ = battle;
+    } else if (battle) {
+        // Fallback para tema da sala se bgm_battle nao abrir
+        if (play_bgm_stream("assets/bgm/bgm_hall.ogg", true)) {
+            battle_bgm_active_ = false;
+        }
+    }
+}
+
 void AudioEngine::set_sfx_volume(float vol) {
     sfx_vol_q8_ = static_cast<int>(clampf(vol, 0.0f, 1.0f) * 256.0f + 0.5f);
 }
@@ -581,6 +597,7 @@ void AudioEngine::audio_loop() {
         }
         unlock_audio();
 
+        sceKernelDcacheWritebackRange(out_buf, static_cast<unsigned int>(sizeof(out_buf)));
         sceAudioOutputBlocking(channel_, PSP_AUDIO_VOLUME_MAX, out_buf);
     }
 }

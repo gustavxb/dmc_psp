@@ -37,6 +37,7 @@ public:
 
     bool play_bgm_stream(const char* rel_path, bool loop = true);
     void stop_bgm_stream();
+    void set_battle_music(bool battle);
 
     void set_sfx_volume(float vol); // 0.0 .. 1.0
     void set_bgm_volume(float vol); // 0.0 .. 1.0
@@ -90,6 +91,7 @@ private:
     ClipData clips_[static_cast<int>(AudioClip::Count)]{};
     BgmStream bgm_stream_{};
     bool bgm_stream_loaded_ = false;
+    bool battle_bgm_active_ = false;
     int sfx_vol_q8_ = 256;
     int bgm_vol_q8_ = 192;
 

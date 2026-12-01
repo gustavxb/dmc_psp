@@ -36,15 +36,18 @@ dmc_psp/
 │   ├── bgm/                        # Streaming BGM .ogg ou loop .wav (bgm_hall)
 │   ├── weapons/                    # Expansão para novas armas (Pld/pw*.pw*)
 │   └── animations/                 # Expansão para animações adicionais
-└── src/
-    ├── main.cpp                    # Boot 333/166MHz, 64MB heap, loop principal, hot-reload e transições
-    ├── core/                       # types.hpp (matemática/cores ABGR8888), input (.cpp/.hpp deadzone radial + D-Pad)
-    ├── render/                     # gu_renderer (VRAM pool, lighting/fog, fallbacks), font, hud, title_menu
-    ├── assets/                     # model (DMCM v2 + v3 Compact16), texture (DMCT T4/T8/5650/4444), room (room.cfg + portas)
-    ├── camera/                     # camera fixa por zonas AABB, histerese, tracking suave e trava de direção PS2
-    ├── player/                     # dante (rig 28 ossos LBS 3 pesos, locomotiva, esquivas, Devil Trigger L1)
-    ├── combat/                     # combat (Marionettes, LockOnSystem R1, Hitbox/Hurtbox 3D) e combat_fsm (combos/hitstop)
-    └── audio/                      # audio (pspaudio 44.1kHz estéreo + Tremor libvorbisidec WAV/OGG + streaming BGM)
+├── src/
+│   ├── main.cpp                    # Boot 333/166MHz, 64MB heap, loop principal, cutscenes e gatilhos AABB
+│   ├── core/                       # types.hpp (matemática/cores ABGR8888), input (.cpp/.hpp deadzone radial + D-Pad)
+│   ├── render/                     # gu_renderer (VRAM pool, lighting/fog, fallbacks, raw 5650 FMV), font, hud, title_menu
+│   ├── assets/                     # model (DMCM v2 + v3 Compact16), texture (DMCT T4/T8/5650/4444), room (room.cfg + portas)
+│   ├── camera/                     # camera fixa por zonas AABB, histerese, tracking suave e trava de direção PS2
+│   ├── player/                     # dante (rig 28 ossos LBS 3 pesos, locomotiva, esquivas, Devil Trigger L1)
+│   ├── combat/                     # combat (Marionettes, LockOnSystem R1, Hitbox/Hurtbox 3D) e combat_fsm (combos/hitstop)
+│   ├── cutscene/                   # cutscene.hpp/.cpp (CutsceneManager: FMV .dmv + .ogg e timeline in-engine)
+│   └── audio/                      # audio (pspaudio 44.1kHz estéreo + Tremor libvorbisidec WAV/OGG + streaming BGM)
+├── assets/cutscenes/               # Cutscenes convertidas .dmv (480x272) + .ogg (extraidas localmente)
+└── tools/convert_cutscenes.py      # Conversor ffmpeg (.PSS / .MP4 / .MKV -> .dmv + .ogg)
 ```
 
 ---
@@ -75,6 +78,10 @@ dmc_psp/
   - **HUD 2D:** barra de vida com trilha vermelha de dano recente, 5 runas de DT com pulso e vinheta roxa, banner de **Style Rank `D→S`**, contador de Red Orbs e HP do alvo em Lock-On.
   - **Devil Trigger (`L1`):** onda de choque radial (`2.2m`) na ativação, aura 3D aditiva, `+50%` dano, `+28%` velocidade, `-40%` dano recebido e regeneração contínua de HP.
   - **Áudio:** mixer em thread dedicada `pspaudio` a 44.1 kHz estéreo com semáforo, suportando `.wav` e `.ogg` (Tremor `libvorbisidec`), incluindo streaming leve de BGM `.ogg` direto do armazenamento.
+- **Cutscenes FMV & In-Engine (`src/cutscene/`):**
+  - **Formato FMV escolhido (`.dmv` + `.ogg`):** container leve `"DMCV"` (480×272 `yuvj420p` MJPEG baseline indexado) decodificado em hardware via Media Engine (`sceUtilityLoadAvModule(PSP_AV_MODULE_AVCODEC)` + `sceJpegDecodeMJpeg`) com *fallback* automático para `libjpeg`, renderizado em um único buffer `512×274` `GU_PSM_5650` na RAM (`~274 KB`, **0 bytes extra em VRAM**) + faixa de áudio `.ogg` sincronizada via Tremor.
+  - **Cutscenes in-engine em tempo real:** sequenciador por timeline com *keyframes* de câmera (fixa e panorâmica suave), poses/animações do Dante (`set_cutscene_pose`), cues de áudio, barras *letterbox* e legendas góticas.
+  - **Fluxo completo, Skip & Fallback:** cutscene de abertura (`OpeningIntro`) executada antes de entrar no salão jogável + gatilho AABB no cenário (`MarionetteEncounter`). Suporte a pular com **`START`**, **`X`** ou **`O`**, transições fade-in/fade-out, *fallback* automático para sequência in-engine se o `.dmv` não estiver em `assets/cutscenes/` e liberação integral da memória ao encerrar.
 
 ---
 
@@ -106,6 +113,10 @@ python3 tools/extract_dmc1_ps2.py "/caminho/para/Devil May Cry (USA)/data" ./ass
 # Conversores standalone opcionais (OBJ/GLTF/GLB e PNG exportados do Noesis/Blender)
 python3 tools/psp_tex_convert.py textura.png -o assets/dante/tex.dmct --format clut4 --max-size 128
 python3 tools/psp_model_convert.py modelo.glb -o assets/dante/modelo.dmcm --vertex-format compact16 --tex-format clut4
+
+# Converter cutscenes (.PSS do DMC1 PS2 ou .MP4/.MKV -> assets/cutscenes/<nome>.dmv + .ogg)
+python3 tools/convert_cutscenes.py --from-ps2-dir "/caminho/para/Devil May Cry (USA)/data/movie"
+python3 tools/convert_cutscenes.py video.mp4 --name intro
 ```
 
 ### Compilar no WSL2 (Ubuntu + `pspdev`)
@@ -135,3 +146,17 @@ make -j4
 - Implementação de novos tipos de inimigos e chefes (`em00`.. chefes como **Phantom** / **Nelo Angelo**) + *drop* físico de Red/Green/Devil Orbs no cenário.
 - Decodificador/extrator automático das músicas de batalha e ambiente (`BATTLE.XAG` / `EVENT.XAG` em `data/ads/`) direto para `.ogg` em `assets/bgm/`.
 - Telas de *upgrade* de golpes / *Divinity Statue* e salvamento em Memory Stick (`sceUtilitySavedata`).
+
+
+## Campanha real (Missão 1) — fluxo canônico implementado (`STORY_MAP.md`)
+
+Estados (`src/story/mission.hpp`, `src/main.cpp` e `STORY_MAP.md`):
+`TitleScreen (NEW GAME, X/O)` -> `SpardaPrologue` -> `TrishOffice` -> `MalletArrival` -> `MissionStartScreen (MI_IMG_U.ITM)` -> `Mission1Gameplay (R121 -> R100 -> R101 -> R103 -> R11C -> R11B)` -> `MissionClearScreen (RESULT.ITM)` / `GameOverScreen (DEAD.TM2)`.
+Todas as telas aceitam **`X`** ou **`O`** (`START` defeituoso nunca trava o jogo; pausa em gameplay via **`SELECT`** e debug overlay em `L1 + SELECT`).
+
+- **Três FMVs reais de abertura:** `DATA/MOVIE/S01_1.PSS` (`sparda_prologue` `0..39s` e `trish_office` `39..63.9s`) + `DATA/MOVIE/S0101_3.PSS` (`mallet_arrival` `29.67s`), convertidos com `tools/convert_cutscenes.py` (áudio PCM16 44.1 kHz pré-carregado inteiro na RAM de 64 MB).
+- **Cards e Telas Reais em RAM (0 VRAM):** `STATUS_U/MI_IMG_U.ITM` (`mission_01..23.dmct`), `STATUS/RESULT.ITM` (`mission_clear.dmct`) e `ETC/DEAD.TM2` (`dead.dmct`).
+- **6 Salas Reais `.FSD` da Missão 1 (`tools/extract_dmc1_ps2.py`):**
+  - Spawn real fora do castelo em **`R121.FSD`** (`(+17.90, -7.06, +5.22)`, `8` câmeras PS2 `sec[2]`, **1404.00 KB / 2048 KB VRAM total**).
+  - Transições reais `sec[3]` em **`R100.FSD`** (`51/51` câmeras, selo **45 Red Orbs** e selo **Rusty Key**), **`R101.FSD`** (`15` câmeras), **`R103.FSD`** (`8` câmeras + **Wall Hike**), **`R11C.FSD`** (`15` câmeras, **Rusty Key** + emboscada Marionettes `EM02.EMD`, pico **1600.00 KB VRAM**) e **`R11B.FSD`** (`9` câmeras, encontro final de Marionettes e porta final da Missão 1).
+- **Música de Ambiente & Batalha PS2:** `ADS/EVENT.XAG` (`bgm_hall.ogg`) e `ADS/BATTLE.XAG` (`bgm_battle.ogg`) alternadas automaticamente no combate; geometria 3D sempre descarregada nas cutscenes e VRAM restaurada via `restore_vram_texture_pool()` a cada troca de sala.

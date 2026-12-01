@@ -17,14 +17,19 @@ enum class AppScreen : uint8_t {
     MissionIntro,        // Cartao PS2 "MISSION 1 - CURSE OF THE BLOODY PUPPETS"
     AssetStatus,         // Diagnostico completo de assets reais
     DanteShowcase,       // Estudio 60 FPS focado no Dante + Force Edge + Ebony & Ivory
-    InGame,              // Sala real r100 <-> r101 + Marionettes + HUD PS2
-    Paused,              // START durante gameplay
-    MissionClear         // Tela de resultados PS2 (Time, Style, Red Orbs)
+    Cutscene,            // FMV pre-renderizada (.dmv + .wav) ou panoramica in-engine
+    InGame,              // Missao 1 canonica (r121 -> r100 -> r101 -> r103 -> r11c -> r11b)
+    Paused,              // SELECT / START durante gameplay
+    MissionClear,        // Tela real de resultados PS2 (RESULT.ITM + Time/Style/Orbs)
+    GameOver             // Tela real "YOU ARE DEAD" (DEAD.TM2)
 };
 
 enum class MenuCommand : uint8_t {
     None = 0,
     StartMission,
+    MissionCardDone,      // card real da missao encerrou (fade-out concluido)
+    MissionClearDone,     // tela de conclusao confirmada com X/O
+    RetryMission,         // tentar novamente na tela YOU ARE DEAD
     EnterShowcase,
     ReloadAssets,
     ReturnTitle,
@@ -72,9 +77,13 @@ public:
 
     AppScreen screen() const { return screen_; }
     void open_title();
-    void open_mission_intro();
+    // Carrega o card REAL (assets/ui/mission_XX.dmct) em RAM; false se o arquivo nao existir (sem substituto)
+    bool open_mission_card(GuRenderer& renderer, int mission_id);
+    void release_mission_card();
+    int mission_id() const { return mission_id_; }
     void open_pause(AppScreen return_to);
-    void open_mission_clear(const MissionResults& results);
+    void open_mission_clear(GuRenderer& renderer, const MissionResults& results);
+    void open_game_over(GuRenderer& renderer);
     void set_screen(AppScreen s) { screen_ = s; }
 
     MenuCommand update(float dt, const InputState& input, AudioEngine& audio);
@@ -92,6 +101,10 @@ private:
     float flash_ = 0.0f;
     Texture capcom_bg_{};
     Texture title_bg_{};
+    Texture mission_card_{};
+    int mission_id_ = 1;
+    bool card_leaving_ = false;
+    float card_leave_t_ = 0.0f;
     MissionResults last_results_{};
 };
 

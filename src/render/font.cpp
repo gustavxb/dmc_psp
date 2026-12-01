@@ -61,6 +61,9 @@ const uint8_t* glyph_5x7(char ch) {
     static const uint8_t kStar[7]  = {0x04, 0x15, 0x0E, 0x1F, 0x0E, 0x15, 0x04};
     static const uint8_t kUnder[7] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F};
     static const uint8_t kAmp[7]   = {0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D};
+    static const uint8_t kComma[7] = {0x00, 0x00, 0x00, 0x00, 0x04, 0x04, 0x08};
+    static const uint8_t kQuest[7] = {0x0E, 0x11, 0x01, 0x06, 0x04, 0x00, 0x04};
+    static const uint8_t kApos[7]  = {0x04, 0x04, 0x08, 0x00, 0x00, 0x00, 0x00};
 
     switch (ch) {
         case 'A': return kA; case 'B': return kB; case 'C': return kC; case 'D': return kD;
@@ -85,6 +88,9 @@ const uint8_t* glyph_5x7(char ch) {
         case '*': return kStar;
         case '_': return kUnder;
         case '&': return kAmp;
+        case ',': return kComma;
+        case '?': return kQuest;
+        case '\'': return kApos;
         default:  return nullptr;
     }
 }

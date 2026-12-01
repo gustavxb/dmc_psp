@@ -38,6 +38,7 @@ struct Marionette {
     bool active = false;
     Vec3 pos{};
     Vec3 vel{};
+    float ground_y = 0.0f;
     float yaw = 0.0f;
     float hp = 100.0f;
     float max_hp = 100.0f;
@@ -59,8 +60,26 @@ struct BulletTracer {
     bool active = false;
     Vec3 pos{};
     Vec3 vel{};
+    float ground_y = 0.0f;
     float yaw = 0.0f;
     float life = 0.0f;
+};
+
+struct OrbPickup {
+    bool active = false;
+    bool dynamic_drop = false;
+    Vec3 pos{};
+    Vec3 vel{};
+    float ground_y = 0.0f;
+    int value = 1;
+    int8_t room_orb_slot = -1;
+    float spin = 0.0f;
+};
+
+struct KeyPickup {
+    bool active = false;
+    Vec3 pos{};
+    float spin = 0.0f;
 };
 
 class StyleTracker {
@@ -89,17 +108,26 @@ public:
 
     static constexpr int kMaxEnemies = 5;
     static constexpr int kMaxBullets = 12;
+    static constexpr int kMaxOrbs = 24;
+    static constexpr int kMaxTrackedRooms = 8;
 
     bool load_assets(GuRenderer& renderer);
     void release();
 
-    void spawn_for_room(const Room& room);
+    void spawn_for_room(const Room& room, bool spawn_enemies_now = true, bool spawn_key_item = false);
+    void trigger_room_ambush(const Room& room);
     void clear();
 
     float update(float dt,
                  const Vec3& player_pos,
                  bool player_invulnerable,
-                 const Room& room);
+                 const Room& room,
+                 AudioEngine* audio = nullptr);
+
+    bool is_near_key(const Vec3& player_pos) const;
+    bool try_collect_key(const Vec3& player_pos, bool interact_pressed);
+    bool key_active() const { return key_pickup_.active; }
+    const Vec3& key_pos() const { return key_pickup_.pos; }
 
     void resolve_player_collisions(Vec3& player_pos,
                                    float player_radius,
@@ -113,7 +141,8 @@ public:
     int total_kills() const { return total_kills_; }
     void reset_kills() { total_kills_ = 0; }
     int red_orbs() const { return red_orbs_; }
-    void reset_orbs() { red_orbs_ = 0; }
+    void spend_orbs(int amount) { if (red_orbs_ >= amount) red_orbs_ -= amount; }
+    void reset_orbs();
 
     int apply_melee_hit(uint32_t attack_id,
                         const Vec3& hit_center,
@@ -138,10 +167,15 @@ public:
 
 private:
     void init_vfx_geometry();
+    void spawn_orb_drop(const Vec3& pos, int total_value);
 
     Model model_{};
     Marionette enemies_[kMaxEnemies]{};
     BulletTracer bullets_[kMaxBullets]{};
+    OrbPickup orbs_[kMaxOrbs]{};
+    KeyPickup key_pickup_{};
+    uint32_t collected_room_orbs_[kMaxTrackedRooms]{};
+    int current_room_idx_ = 0;
     float floor_y_ = 0.0f;
     int total_kills_ = 0;
     int red_orbs_ = 0;

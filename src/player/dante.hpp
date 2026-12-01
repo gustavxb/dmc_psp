@@ -69,6 +69,7 @@ public:
 
     void spawn(const Vec3& pos, float yaw);
     void set_pose(const Vec3& pos, float yaw);
+    void set_cutscene_pose(const Vec3& pos, float yaw, DanteState anim_state, float dt);
 
     // Grava inputs mesmo durante frames congelados de hitstop
     void buffer_input(const InputState& input);
@@ -110,6 +111,7 @@ public:
     int locked_target() const { return locked_target_; }
     float hp() const { return hp_; }
     float max_hp() const { return max_hp_; }
+    bool is_dead() const { return hp_ <= 0.0f; }
     float dt_gauge() const { return dt_gauge_; }
     float max_dt() const { return 100.0f; }
 
@@ -149,6 +151,7 @@ private:
     DanteState state_ = DanteState::Idle;
     float state_timer_ = 0.0f;
     bool grounded_ = true;
+    bool wall_jumped_ = false;
     CombatStateMachine combat_{};
     float dodge_cooldown_ = 0.0f;
     float coyote_timer_ = 0.0f;

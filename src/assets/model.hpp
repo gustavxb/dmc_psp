@@ -98,8 +98,8 @@ struct ModelSubmesh {
 
 class Model {
 public:
-    static constexpr int kMaxSubmeshes = 32;
-    static constexpr int kMaxTextures = 32;
+    static constexpr int kMaxSubmeshes = 96;
+    static constexpr int kMaxTextures = 64;
 
     Model() = default;
     ~Model() { release(); }

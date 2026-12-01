@@ -21,7 +21,7 @@ struct CameraZone {
 
 class CameraDirector {
 public:
-    static constexpr int kMaxZones = 8;
+    static constexpr int kMaxZones = 64;
 
     void set_zones(const CameraZone* zones, int count);
     void snap_to_player(const Vec3& player_pos);

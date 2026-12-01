@@ -36,6 +36,12 @@ struct AABB {
     bool contains_xz(const Vec3& p) const {
         return p.x >= min.x && p.x <= max.x && p.z >= min.z && p.z <= max.z;
     }
+
+    bool contains(const Vec3& p) const {
+        return p.x >= min.x && p.x <= max.x &&
+               p.y >= min.y && p.y <= max.y &&
+               p.z >= min.z && p.z <= max.z;
+    }
 };
 
 // Formato nativo de cor do PSP GU: ABGR8888 (0xAABBGGRR)

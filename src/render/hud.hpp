@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include "assets/texture.hpp"
 
 namespace dmc {
 
@@ -36,18 +37,20 @@ struct HudData {
     bool cam_dir_locked = false;
     int fps = 60;
     int vram_used_kb = 0;
-    int ram_tex_count = 0;
     const char* dante_state = "IDLE";
     float fade_alpha = 0.0f;
 };
 
 class Hud {
 public:
+    bool load_assets(GuRenderer& renderer);
+    void release();
     void reset(float max_hp);
     void update(float dt, float current_hp, StyleRank rank);
     void render(GuRenderer& renderer, const HudData& data, float elapsed_time) const;
 
 private:
+    Texture atlas_{};
     float hp_trail_ = 100.0f;
     StyleRank prev_rank_ = StyleRank::None;
     float rank_pop_timer_ = 0.0f;

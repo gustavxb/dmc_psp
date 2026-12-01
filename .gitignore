@@ -8,6 +8,8 @@ build/
 *.obj
 
 # Extracted copyrighted DMC1 (PS2) / heavy assets (users extract locally)
+iso_raw/
+extracted_preview/
 assets/**/*.dmcm
 assets/**/*.dmct
 assets/**/*.bin
@@ -20,10 +22,14 @@ assets/**/*.fbx
 assets/**/*.obj
 assets/**/*.tm2
 assets/**/*.t32
+assets/**/*.dmv
 
 # Raw ISOs, PS2 game archives and standalone 3D exports
 *.iso
 *.ISO
+*.dmv
+*.pss
+*.PSS
 *.ogg
 *.OGG
 *.mp3
@@ -42,8 +48,7 @@ assets/**/*.t32
 
 # Keep documentation, room config templates and directory placeholders
 !assets/README_ASSETS.md
-!assets/rooms/r000_hall/room.cfg
-!assets/rooms/r101_hall/room.cfg
+!assets/rooms/**/room.cfg
 !assets/**/.gitkeep
 
 # Python / OS / IDE

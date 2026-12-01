@@ -9,6 +9,7 @@ add_executable(${PROJECT_NAME}
     src/main.cpp
     src/core/input.cpp
     src/audio/audio.cpp
+    src/audio/cutscene_audio.cpp
     src/assets/texture.cpp
     src/assets/model.cpp
     src/assets/room.cpp
@@ -20,6 +21,7 @@ add_executable(${PROJECT_NAME}
     src/player/dante.cpp
     src/combat/combat.cpp
     src/combat/combat_fsm.cpp
+    src/cutscene/cutscene.cpp
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE
@@ -46,6 +48,9 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     pspdebug
     psppower
     psprtc
+    pspjpeg
+    psputility
+    jpeg
     vorbisidec
     ogg
     m

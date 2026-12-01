@@ -31,8 +31,9 @@ public:
     Texture& operator=(const Texture&) = delete;
 
     // Carrega .dmct de host0:/<rel_path> ou <rel_path>.
-    // Aloca em VRAM (2 MB eDRAM) se houver espaco, ou em RAM principal (64 MB) como fallback seguro.
-    bool load_from_file(const char* rel_path, GuRenderer& renderer);
+    // Se allow_vram=true, aloca em VRAM (2 MB eDRAM) se houver espaco, ou RAM (64 MB) como fallback.
+    // Se allow_vram=false (ex.: telas de splash), aloca direto em RAM para poupar a eDRAM.
+    bool load_from_file(const char* rel_path, GuRenderer& renderer, bool allow_vram = true);
     void release();
 
     bool is_valid() const { return pixels_ != nullptr && width_ > 0 && height_ > 0; }

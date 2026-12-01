@@ -62,15 +62,26 @@ Vec3 CameraDirector::compute_tracked_target(const CameraZone& zone, const Vec3& 
 }
 
 int CameraDirector::pick_best_zone(const Vec3& player_pos) const {
-    // Escolhe a zona AABB que contem o Dante com menor area XZ (prioriza sub-zonas aninhadas).
+    // Prioriza zonas cuja caixa 3D contem o Dante (suporta multi-andares Y reais do .FSD).
     int best_idx = -1;
     float best_area = 1e12f;
     for (int i = 0; i < zone_count_; ++i) {
-        if (zones_[i].volume.contains_xz(player_pos)) {
+        if (zones_[i].volume.contains(player_pos)) {
             const float a = zone_xz_area(zones_[i].volume);
             if (a < best_area) {
                 best_area = a;
                 best_idx = i;
+            }
+        }
+    }
+    if (best_idx < 0) {
+        for (int i = 0; i < zone_count_; ++i) {
+            if (zones_[i].volume.contains_xz(player_pos)) {
+                const float a = zone_xz_area(zones_[i].volume);
+                if (a < best_area) {
+                    best_area = a;
+                    best_idx = i;
+                }
             }
         }
     }

@@ -18,11 +18,9 @@ struct LineVertex {
 
 struct VramStats {
     static constexpr size_t kVramTotalBytes = 2 * 1024 * 1024;
-    size_t system_buffers_bytes = 0; // fbp0 + fbp1 (5650) + zbp (16-bit) + textura fallback interna
+    size_t system_buffers_bytes = 0; // fbp0 + fbp1 (5650) + zbp (16-bit)
     size_t texture_bytes = 0;
     int vram_texture_count = 0;
-    int ram_fallback_count = 0;
-    size_t ram_fallback_bytes = 0;
 
     size_t used_bytes() const { return system_buffers_bytes + texture_bytes; }
     size_t free_bytes() const {
@@ -33,30 +31,28 @@ struct VramStats {
 struct VramPoolMark {
     size_t offset = 0;
     int vram_texture_count = 0;
-    int ram_fallback_count = 0;
-    size_t ram_fallback_bytes = 0;
 };
 
 struct RoomLighting {
-    // Atmosfera sombria gotica padrao do Castelo de Mallet Island (DMC1)
-    uint32_t fog_color = rgba8(10, 8, 15);
-    float fog_near = 7.5f;
-    float fog_far = 34.0f;
+    // Atmosfera sombria gotica cinzento-esverdeada do Castelo de Mallet Island (DMC1)
+    uint32_t fog_color = rgba8(20, 24, 22);
+    float fog_near = 5.5f;
+    float fog_far = 28.0f;
 
-    uint32_t ambient_color = rgba8(64, 56, 74);
+    uint32_t ambient_color = rgba8(72, 74, 80);
 
-    // Luz 0: lustre / tocha quente com tremulacao sutil
-    Vec3 light0_pos{0.0f, 4.2f, 0.0f};
-    uint32_t light0_diffuse = rgba8(255, 196, 138);
+    // Luz 0: brilho quente destacando Dante e corredores
+    Vec3 light0_pos{-2.4f, 3.2f, 7.2f};
+    uint32_t light0_diffuse = rgba8(245, 205, 178);
     uint32_t light0_specular = rgba8(255, 224, 184);
 
-    // Luz 1: luar azulado frio vindo do alto
-    Vec3 light1_dir{-0.45f, 0.80f, 0.35f};
-    uint32_t light1_diffuse = rgba8(95, 118, 178);
+    // Luz 1: luar noturno esverdeado-frio vindo do alto
+    Vec3 light1_dir{-0.40f, 0.85f, 0.35f};
+    uint32_t light1_diffuse = rgba8(102, 128, 134);
 
     // Luz 2: recorte carmesim gotico nas sombras
     Vec3 light2_dir{0.55f, 0.35f, -0.75f};
-    uint32_t light2_diffuse = rgba8(98, 36, 48);
+    uint32_t light2_diffuse = rgba8(122, 34, 44);
 
     float torch_flicker = 0.08f;
 };
@@ -84,21 +80,17 @@ public:
     void set_projection(float fov_deg, float near_plane, float far_plane);
     void set_view(const Vec3& eye, const Vec3& target, const Vec3& up);
 
-    // Renderiza modelo real (.dmcm v2/v3) com texturas swizzled (ou fallback em VRAM) e culling
+    // Renderiza modelo real (.dmcm v2/v3) com texturas swizzled e culling
     void draw_model(const Model& model,
                     const Vec3& pos,
                     const Vec3& rot_rad,
                     const Vec3& scale = {1.0f, 1.0f, 1.0f},
                     uint32_t ambient_override = 0xFFFFFFFF);
 
-    // Fallbacks automaticos quando algum asset ainda nao estiver em assets/
-    void draw_fallback_room(const AABB& bounds, const Vec3& door_pos, bool has_door);
-    void draw_fallback_entity(const Vec3& pos,
-                              float yaw,
-                              float height,
-                              float radius,
-                              uint32_t body_color,
-                              uint32_t accent_color);
+    // Renderiza modelo usando matriz 4x4 rigida pronta (acoplamento exato em ossos)
+    void draw_model_matrix(const Model& model,
+                           const ScePspFMatrix4& world_mtx,
+                           uint32_t ambient_override = 0xFFFFFFFF);
 
     void draw_lines_3d(const LineVertex* verts, int vertex_count,
                        const Vec3& pos = {0.0f, 0.0f, 0.0f},
@@ -109,12 +101,13 @@ public:
                          const Vec3& pos = {0.0f, 0.0f, 0.0f},
                          const Vec3& rot_rad = {0.0f, 0.0f, 0.0f},
                          const Vec3& scale = {1.0f, 1.0f, 1.0f},
-                         bool additive_blend = false);
+                         bool additive_blend = false,
+                         bool alpha_blend = false);
 
     // Primitivas 2D para HUD, Menu Titulo e transicoes
     void begin_2d();
     void draw_rect_2d(float x, float y, float w, float h, uint32_t color);
-    void draw_diamond_2d(float cx, float cy, float rx, float ry, uint32_t color);
+    void draw_raw_5650_fullscreen(const void* pixels_512x272);
     void draw_textured_rect_2d(const Texture& tex,
                                float x, float y, float w, float h,
                                float u0, float v0, float u1, float v1,
@@ -125,17 +118,17 @@ public:
 
     // Gerenciamento seguro dos 2 MB de eDRAM/VRAM (5650 + depth buffer + texturas)
     void* alloc_vram_bytes(size_t bytes);
-    void note_ram_texture_fallback(size_t bytes);
     void reset_vram_texture_pool();
     VramPoolMark mark_vram_texture_pool() const {
-        return {vram_tex_offset_, vram_.vram_texture_count, vram_.ram_fallback_count, vram_.ram_fallback_bytes};
+        return {vram_tex_offset_, vram_.vram_texture_count};
     }
     void restore_vram_texture_pool(const VramPoolMark& mark);
     const VramStats& vram_stats() const { return vram_; }
 
 private:
-    void init_fallback_vram_texture();
-    void bind_fallback_texture();
+    void draw_model_submeshes(const Model& model,
+                              uint32_t ambient_override,
+                              bool world_static);
 
     void* fbp0_ = nullptr;
     void* fbp1_ = nullptr;
@@ -144,9 +137,6 @@ private:
     size_t vram_pool_start_ = 0;
     size_t vram_tex_offset_ = 0;
     VramStats vram_{};
-
-    void* fallback_tex_vram_ = nullptr;
-    void* fallback_clut_ = nullptr;
 
     uint32_t room_ambient_ = rgba8(64, 56, 74);
 

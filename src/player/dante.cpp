@@ -46,34 +46,34 @@ struct BoneDef {
 };
 
 const BoneDef kDanteBones[Dante::kBoneCount] = {
-    {-1, { 0.00f, 0.00f,  0.00f}}, // 0: Root
-    {19, { 0.00f, 1.12f,  0.00f}}, // 1: Waist
-    { 1, { 0.00f, 1.36f, -0.02f}}, // 2: Chest
-    { 2, { 0.00f, 1.59f, -0.03f}}, // 3: Neck
-    { 3, { 0.00f, 1.65f, -0.01f}}, // 4: Head
-    { 2, {-0.17f, 1.51f, -0.03f}}, // 5: R Clavicle
-    { 5, {-0.20f, 1.53f, -0.04f}}, // 6: R Upper Arm
-    { 6, {-0.46f, 1.53f, -0.04f}}, // 7: R Forearm
-    { 7, {-0.66f, 1.53f, -0.03f}}, // 8: R Hand
-    { 8, {-0.80f, 1.51f,  0.02f}}, // 9: R Thumb
-    { 8, {-0.83f, 1.55f, -0.01f}}, // 10: R Fingers A
-    { 8, {-0.83f, 1.55f, -0.05f}}, // 11: R Fingers B
-    { 2, { 0.17f, 1.51f, -0.03f}}, // 12: L Clavicle
-    {12, { 0.20f, 1.53f, -0.04f}}, // 13: L Upper Arm
-    {13, { 0.46f, 1.53f, -0.04f}}, // 14: L Forearm
-    {14, { 0.66f, 1.53f, -0.03f}}, // 15: L Hand
-    {15, { 0.80f, 1.51f,  0.02f}}, // 16: L Thumb
-    {15, { 0.83f, 1.55f, -0.01f}}, // 17: L Fingers A
-    {15, { 0.83f, 1.55f, -0.05f}}, // 18: L Fingers B
-    { 0, { 0.00f, 0.99f,  0.00f}}, // 19: Pelvis
-    {19, {-0.09f, 0.98f,  0.00f}}, // 20: R Thigh
-    {20, {-0.10f, 0.54f,  0.00f}}, // 21: R Shin
-    {21, {-0.11f, 0.11f,  0.03f}}, // 22: R Foot
-    {22, {-0.11f, 0.03f,  0.14f}}, // 23: R Toe
-    {19, { 0.09f, 0.98f,  0.00f}}, // 24: L Thigh
-    {24, { 0.10f, 0.54f,  0.00f}}, // 25: L Shin
-    {25, { 0.11f, 0.11f,  0.03f}}, // 26: L Foot
-    {26, { 0.11f, 0.03f,  0.14f}}, // 27: L Toe
+    {-1, { 0.0000f, 1.1000f, -0.0060f}}, // 0: Root (PL00.PLD 0x378e0)
+    { 0, { 0.0000f, 1.1000f, -0.0060f}}, // 1: Waist (parent=0 per PL00.PLD)
+    { 1, { 0.0000f, 1.3400f, -0.0500f}}, // 2: Chest
+    { 2, { 0.0000f, 1.5500f, -0.0600f}}, // 3: Neck
+    { 3, { 0.0000f, 1.6200f, -0.0400f}}, // 4: Head
+    { 2, {-0.0300f, 1.5000f, -0.0500f}}, // 5: R Clavicle
+    { 5, {-0.1850f, 1.5350f, -0.0500f}}, // 6: R Upper Arm
+    { 6, {-0.4600f, 1.5350f, -0.0500f}}, // 7: R Forearm
+    { 7, {-0.7350f, 1.5350f, -0.0250f}}, // 8: R Hand
+    { 8, {-0.7750f, 1.5150f,  0.0170f}}, // 9: R Thumb
+    { 8, {-0.8200f, 1.5500f, -0.0110f}}, // 10: R Fingers A
+    { 8, {-0.8210f, 1.5501f, -0.0410f}}, // 11: R Fingers B
+    { 2, { 0.0300f, 1.5000f, -0.0500f}}, // 12: L Clavicle
+    {12, { 0.1850f, 1.5350f, -0.0500f}}, // 13: L Upper Arm
+    {13, { 0.4600f, 1.5350f, -0.0500f}}, // 14: L Forearm
+    {14, { 0.7350f, 1.5350f, -0.0250f}}, // 15: L Hand
+    {15, { 0.7750f, 1.5150f,  0.0170f}}, // 16: L Thumb
+    {15, { 0.8200f, 1.5500f, -0.0110f}}, // 17: L Fingers A
+    {15, { 0.8210f, 1.5501f, -0.0410f}}, // 18: L Fingers B
+    { 0, { 0.0000f, 1.1000f, -0.0060f}}, // 19: Pelvis
+    {19, {-0.1100f, 1.0300f,  0.0200f}}, // 20: R Thigh
+    {20, {-0.1100f, 0.5597f,  0.0202f}}, // 21: R Shin
+    {21, {-0.1110f, 0.1338f,  0.0200f}}, // 22: R Foot
+    {22, {-0.1157f, 0.0137f,  0.1099f}}, // 23: R Toe
+    {19, { 0.1100f, 1.0300f,  0.0200f}}, // 24: L Thigh
+    {24, { 0.1100f, 0.5597f,  0.0202f}}, // 25: L Shin
+    {25, { 0.1100f, 0.1338f,  0.0200f}}, // 26: L Foot
+    {26, { 0.1147f, 0.0137f,  0.1099f}}, // 27: L Toe
 };
 
 const int kBoneOrder[Dante::kBoneCount] = {
@@ -126,25 +126,31 @@ Mat34 mat_trs(const Vec3& t, const Vec3& rot_rad) {
     return r;
 }
 
-Vec3 mat_transform_point(const Mat34& m, const Vec3& p) {
-    return {
-        m.m[0][0] * p.x + m.m[0][1] * p.y + m.m[0][2] * p.z + m.m[0][3],
-        m.m[1][0] * p.x + m.m[1][1] * p.y + m.m[1][2] * p.z + m.m[1][3],
-        m.m[2][0] * p.x + m.m[2][1] * p.y + m.m[2][2] * p.z + m.m[2][3]
-    };
+Mat34 mat_basis_z_up(const Vec3& dir_z, const Vec3& hint_y, const Vec3& t) {
+    const Vec3 bz = normalize_or_zero(dir_z);
+    Vec3 bx = normalize_or_zero(cross(hint_y, bz));
+    if (bx.length_sq() < 1e-4f) {
+        bx = {1.0f, 0.0f, 0.0f};
+    }
+    const Vec3 by = cross(bz, bx);
+    Mat34 r{};
+    r.m[0][0] = bx.x; r.m[0][1] = by.x; r.m[0][2] = bz.x; r.m[0][3] = t.x;
+    r.m[1][0] = bx.y; r.m[1][1] = by.y; r.m[1][2] = bz.y; r.m[1][3] = t.y;
+    r.m[2][0] = bx.z; r.m[2][1] = by.z; r.m[2][2] = bz.z; r.m[2][3] = t.z;
+    return r;
 }
 
-alignas(16) LineVertex g_dante_locator[14] = {
-    {rgba8(220, 44, 52),  0.0f, 0.0f, 0.0f}, {rgba8(220, 44, 52),  0.0f, 1.75f, 0.0f},
-    {rgba8(220, 44, 52), -0.35f, 0.05f,  0.0f}, {rgba8(220, 44, 52),  0.0f, 0.05f,  0.45f},
-    {rgba8(220, 44, 52),  0.0f,  0.05f,  0.45f}, {rgba8(220, 44, 52),  0.35f, 0.05f,  0.0f},
-    {rgba8(220, 44, 52),  0.35f, 0.05f,  0.0f}, {rgba8(220, 44, 52),  0.0f, 0.05f, -0.35f},
-    {rgba8(220, 44, 52),  0.0f,  0.05f, -0.35f}, {rgba8(220, 44, 52), -0.35f, 0.05f,  0.0f},
-    {rgba8(255, 220, 120), 0.0f, 1.0f, 0.0f}, {rgba8(255, 220, 120), 0.0f, 1.0f, 0.85f},
-    {rgba8(200, 200, 220), -0.32f, 1.38f, 0.0f}, {rgba8(200, 200, 220), 0.32f, 1.38f, 0.0f},
-};
+ScePspFMatrix4 to_gu_matrix(const Mat34& m) {
+    ScePspFMatrix4 out{};
+    out.x = {m.m[0][0], m.m[1][0], m.m[2][0], 0.0f};
+    out.y = {m.m[0][1], m.m[1][1], m.m[2][1], 0.0f};
+    out.z = {m.m[0][2], m.m[1][2], m.m[2][2], 0.0f};
+    out.w = {m.m[0][3], m.m[1][3], m.m[2][3], 1.0f};
+    return out;
+}
 
-alignas(16) LineVertex g_dante_shadow[6];
+constexpr int kShadowSegments = 24;
+alignas(16) LineVertex g_dante_shadow[kShadowSegments * 9];
 alignas(16) LineVertex g_slash_arc[8 * 6];
 constexpr int kDtAuraSegments = 12;
 alignas(16) LineVertex g_dt_aura_tris[kDtAuraSegments * 6];
@@ -182,13 +188,32 @@ const char* Dante::state_name() const {
 void Dante::init_vfx() {
     if (g_vfx_flushed) return;
 
-    const uint32_t sh_col = rgba8(10, 8, 12);
-    g_dante_shadow[0] = {sh_col, -0.40f, 0.02f, -0.40f};
-    g_dante_shadow[1] = {sh_col,  0.40f, 0.02f, -0.40f};
-    g_dante_shadow[2] = {sh_col,  0.40f, 0.02f,  0.40f};
-    g_dante_shadow[3] = {sh_col, -0.40f, 0.02f, -0.40f};
-    g_dante_shadow[4] = {sh_col,  0.40f, 0.02f,  0.40f};
-    g_dante_shadow[5] = {sh_col, -0.40f, 0.02f,  0.40f};
+    // Sombra circular suave em 2 aneis concentricos (alpha 165 -> 115 -> 0, sem quinas)
+    const uint32_t sh_center = rgba8(4, 4, 8, 165);
+    const uint32_t sh_mid    = rgba8(4, 4, 8, 115);
+    const uint32_t sh_edge   = rgba8(4, 4, 8, 0);
+    constexpr float kShInnerR = 0.21f;
+    constexpr float kShOuterR = 0.46f;
+    constexpr float kShY = 0.018f;
+    int sh_i = 0;
+    for (int i = 0; i < kShadowSegments; ++i) {
+        const float a0 = (kTwoPi * i) / static_cast<float>(kShadowSegments);
+        const float a1 = (kTwoPi * (i + 1)) / static_cast<float>(kShadowSegments);
+        const float c0 = std::cos(a0), s0 = std::sin(a0);
+        const float c1 = std::cos(a1), s1 = std::sin(a1);
+
+        g_dante_shadow[sh_i++] = {sh_center, 0.0f, kShY, 0.0f};
+        g_dante_shadow[sh_i++] = {sh_mid, c1 * kShInnerR, kShY, s1 * kShInnerR};
+        g_dante_shadow[sh_i++] = {sh_mid, c0 * kShInnerR, kShY, s0 * kShInnerR};
+
+        g_dante_shadow[sh_i++] = {sh_mid, c0 * kShInnerR, kShY, s0 * kShInnerR};
+        g_dante_shadow[sh_i++] = {sh_mid, c1 * kShInnerR, kShY, s1 * kShInnerR};
+        g_dante_shadow[sh_i++] = {sh_edge, c1 * kShOuterR, kShY, s1 * kShOuterR};
+
+        g_dante_shadow[sh_i++] = {sh_mid, c0 * kShInnerR, kShY, s0 * kShInnerR};
+        g_dante_shadow[sh_i++] = {sh_edge, c1 * kShOuterR, kShY, s1 * kShOuterR};
+        g_dante_shadow[sh_i++] = {sh_edge, c0 * kShOuterR, kShY, s0 * kShOuterR};
+    }
 
     int si = 0;
     const uint32_t sl_col = rgba8(215, 232, 255, 170);
@@ -225,7 +250,6 @@ void Dante::init_vfx() {
         g_dt_aura_tris[ai++] = {dt_top, t1.x, t1.y, t1.z};
     }
 
-    sceKernelDcacheWritebackRange(g_dante_locator, sizeof(g_dante_locator));
     sceKernelDcacheWritebackRange(g_dante_shadow, sizeof(g_dante_shadow));
     sceKernelDcacheWritebackRange(g_slash_arc, sizeof(g_slash_arc));
     sceKernelDcacheWritebackRange(g_dt_aura_tris, sizeof(g_dt_aura_tris));
@@ -346,6 +370,7 @@ void Dante::spawn(const Vec3& pos, float yaw) {
     state_ = DanteState::Idle;
     state_timer_ = 0.0f;
     grounded_ = true;
+    wall_jumped_ = false;
     combat_.reset();
     locked_target_ = -1;
     hp_ = 100.0f;
@@ -369,6 +394,7 @@ void Dante::set_pose(const Vec3& pos, float yaw) {
     vel_ = {0.0f, 0.0f, 0.0f};
     yaw_ = yaw;
     grounded_ = true;
+    wall_jumped_ = false;
     combat_.reset();
     locked_target_ = -1;
     state_ = DanteState::Idle;
@@ -380,6 +406,21 @@ void Dante::set_pose(const Vec3& pos, float yaw) {
     dodge_side_sign_ = 0;
 }
 
+void Dante::set_cutscene_pose(const Vec3& pos, float yaw, DanteState anim_state, float dt) {
+    pos_ = pos;
+    floor_y_ = pos.y;
+    vel_ = {0.0f, 0.0f, 0.0f};
+    yaw_ = yaw;
+    grounded_ = true;
+    if (state_ != anim_state) {
+        state_ = anim_state;
+        state_timer_ = 0.0f;
+    } else {
+        state_timer_ += dt;
+    }
+    update_skeleton_and_skin(dt);
+}
+
 void Dante::buffer_input(const InputState& input) {
     combat_.record_input(input);
     if (input.is_pressed(PSP_CTRL_CROSS)) {
@@ -388,13 +429,12 @@ void Dante::buffer_input(const InputState& input) {
 }
 
 void Dante::apply_damage(float dmg, StyleTracker* style) {
-    if (dmg <= 0.0f || is_invulnerable()) return;
+    if (dmg <= 0.0f || is_invulnerable() || hp_ <= 0.0f) return;
     const float mult = devil_trigger_ ? kDtDefenseMult : 1.0f;
     hp_ = clampf(hp_ - dmg * mult, 0.0f, max_hp_);
     hurt_invuln_ = 0.65f;
     hit_flash_ = 0.16f;
     if (style) style->on_player_damaged();
-    if (hp_ <= 0.0f) hp_ = max_hp_;
 }
 
 void Dante::sample_ps2_clip(int clip_idx, float time_sec, bool loop, Vec3 out_rot[kBoneCount]) const {
@@ -445,19 +485,13 @@ void Dante::update_skeleton_and_skin(float dt) {
         }
     }
 
-    // Garante postura segura nos bracos caso o clipe nao abaixe o suficiente ou em ataques especiais
+    // Postura segura apenas se os clipes PS2 nao carregarem (Idle usa angulos reais de PL00.PLD[06])
     if (!anim_clips_loaded_) {
         const float breath = std::sin(anim_time_ * 2.4f);
         target[5]  = {0.02f,  0.04f,  22.0f * kDeg2Rad};
         target[6]  = {0.06f,  0.08f,  46.0f * kDeg2Rad + breath * 0.03f};
         target[12] = {0.02f, -0.04f, -22.0f * kDeg2Rad};
         target[13] = {0.06f, -0.08f, -46.0f * kDeg2Rad - breath * 0.03f};
-    } else if (state_ == DanteState::Idle) {
-        // Suaviza o caimento natural dos bracos na pose Idle real do PS2
-        target[5].z  += 10.0f * kDeg2Rad;
-        target[6].z  += 12.0f * kDeg2Rad;
-        target[12].z -= 10.0f * kDeg2Rad;
-        target[13].z -= 12.0f * kDeg2Rad;
     }
 
     // 2) Camada de combate para movimentos especiais + pernas (ossos 20..27) apoiadas no chao
@@ -734,7 +768,7 @@ int Dante::update(float dt,
                   bool allow_lockon,
                   int external_locked_target) {
     int requested_hitstop = 0;
-    floor_y_ = room ? room->bounds().min.y : 0.0f;
+    floor_y_ = room ? room->sample_floor_y(pos_.x, pos_.z, pos_.y) : 0.0f;
 
     state_timer_ += dt;
     if (hurt_invuln_ > 0.0f) hurt_invuln_ -= dt;
@@ -865,6 +899,18 @@ int Dante::update(float dt,
                 jump_buffer_ = 0.0f;
                 state_ = DanteState::Jump;
                 state_timer_ = 0.0f;
+            } else if (!grounded_ && !wall_jumped_ && jump_buffer_ > 0.0f &&
+                       state_timer_ > 0.08f && room && room->has_wall_near(pos_, 0.92f)) {
+                // Wall Hike / Kick Jump fiel ao DMC1 perto de paredes
+                wall_jumped_ = true;
+                vel_.y = 8.4f;
+                if (has_move) {
+                    vel_.x = move_dir.x * kRunSpeed * mult * 0.72f;
+                    vel_.z = move_dir.y * kRunSpeed * mult * 0.72f;
+                }
+                jump_buffer_ = 0.0f;
+                state_ = DanteState::Jump;
+                state_timer_ = 0.0f;
             }
         }
 
@@ -950,12 +996,34 @@ int Dante::update(float dt,
         vel_.y -= g * dt;
     }
 
-    pos_ = pos_ + vel_ * dt;
+    // Movimento em sub-passos <= 0.2 m para nunca atravessar paredes finas (sem tunneling)
+    {
+        const Vec3 disp = vel_ * dt;
+        const float hlen = std::sqrt(disp.x * disp.x + disp.z * disp.z);
+        int steps = static_cast<int>(hlen / 0.2f) + 1;
+        if (steps > 8) steps = 8;
+        const Vec3 inc = disp * (1.0f / static_cast<float>(steps));
+        for (int i = 0; i < steps; ++i) {
+            pos_ = pos_ + inc;
+            if (room) room->clamp_position(pos_, kRadius);
+        }
+    }
+    if (room) {
+        floor_y_ = room->sample_floor_y(pos_.x, pos_.z, pos_.y);
+    }
+    if (grounded_ && pos_.y > floor_y_) {
+        if ((pos_.y - floor_y_) <= 0.45f) {
+            pos_.y = floor_y_;
+        } else {
+            grounded_ = false;
+        }
+    }
     if (pos_.y <= floor_y_) {
         pos_.y = floor_y_;
         vel_.y = 0.0f;
         if (!grounded_) {
             grounded_ = true;
+            wall_jumped_ = false;
             landing_timer_ = 0.14f;
             const int land_hs = combat_.on_landed(pos_, yaw_, dmg_mult, dt_gauge_, enemies, style, &audio);
             if (land_hs > requested_hitstop) {
@@ -986,15 +1054,10 @@ int Dante::update(float dt,
 
 void Dante::render_at(GuRenderer& renderer, const Vec3& pos, float yaw) const {
     const float sh = clampf(1.0f - (pos.y - floor_y_) * 0.14f, 0.4f, 1.0f);
-    renderer.draw_color_tris(g_dante_shadow, 6, {pos.x, floor_y_, pos.z},
-                             {0.0f, yaw, 0.0f}, {sh, 1.0f, sh});
+    renderer.draw_color_tris(g_dante_shadow, kShadowSegments * 9, {pos.x, floor_y_, pos.z},
+                             {0.0f, 0.0f, 0.0f}, {sh, 1.0f, sh}, false, true);
 
     if (!body_model_.is_loaded()) {
-        const uint32_t coat = (hit_flash_ > 0.0f)
-            ? rgba8(255, 80, 80)
-            : (devil_trigger_ ? rgba8(168, 66, 232) : rgba8(152, 24, 34));
-        renderer.draw_fallback_entity(pos, yaw, 1.78f, 0.34f, coat, rgba8(215, 215, 225));
-        renderer.draw_lines_3d(g_dante_locator, 14, pos, {0.0f, yaw, 0.0f});
         return;
     }
 
@@ -1013,15 +1076,7 @@ void Dante::render_at(GuRenderer& renderer, const Vec3& pos, float yaw) const {
                                  {burst_s, 1.0f, burst_s}, true);
     }
 
-    const float cy = std::cos(yaw);
-    const float sy = std::sin(yaw);
-    auto local_to_world = [&](const Vec3& l) -> Vec3 {
-        return {
-            pos.x + l.x * cy + l.z * sy,
-            pos.y + l.y,
-            pos.z - l.x * sy + l.z * cy
-        };
-    };
+    const Mat34 m_dante_world = mat_trs(pos, {0.0f, yaw, 0.0f});
 
     const bool swinging =
         state_ == DanteState::SwordCombo1 ||
@@ -1033,41 +1088,43 @@ void Dante::render_at(GuRenderer& renderer, const Vec3& pos, float yaw) const {
 
     if (sword_model_.is_loaded()) {
         if (swinging) {
-            // Force Edge acoplada a mao direita (bone[8]) durante os golpes
-            const Vec3 hp_world = local_to_world(mat_transform_point(bone_world_[8], {0.0f, 0.0f, 0.0f}));
-            float sw_yaw = yaw + bone_rot_[6].y + bone_rot_[2].y;
-            float sw_pitch = bone_rot_[6].x * 0.6f;
-            if (state_ == DanteState::Stinger) {
-                sw_yaw = yaw;
-                sw_pitch = 0.0f;
-            } else if (state_ == DanteState::HighTime) {
-                sw_yaw = yaw;
-                sw_pitch = lerpf(0.85f, -1.15f, clampf(state_timer_ / 0.36f, 0.0f, 1.0f));
+            // Force Edge acoplada a mao direita (bone 8) usando composicao rigida 4x4
+            Vec3 grip_dir{0.0f, 0.0f, 1.0f};
+            if (state_ == DanteState::HighTime) {
+                const float ht = clampf(state_timer_ / 0.36f, 0.0f, 1.0f);
+                grip_dir = {0.0f, lerpf(-0.75f, 0.85f, ht), 0.70f};
             }
-            renderer.draw_model(sword_model_, hp_world, {sw_pitch, sw_yaw, 0.0f},
-                                {1.0f, 1.0f, 1.0f}, ambient_tint);
+            const Mat34 m_grip = mat_basis_z_up(grip_dir, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 0.0f});
+            const Mat34 m_world_sw = mat_mul(m_dante_world, mat_mul(bone_world_[8], m_grip));
+            renderer.draw_model_matrix(sword_model_, to_gu_matrix(m_world_sw), ambient_tint);
 
             if (state_timer_ >= 0.04f && state_timer_ <= 0.24f) {
+                const float sw_pitch = (state_ == DanteState::HighTime)
+                    ? lerpf(0.85f, -1.15f, clampf(state_timer_ / 0.36f, 0.0f, 1.0f))
+                    : bone_rot_[6].x * 0.45f;
                 renderer.draw_color_tris(g_slash_arc, 8 * 6,
                                          {pos.x, pos.y + 1.05f, pos.z},
                                          {sw_pitch * 0.45f, yaw, 0.0f},
                                          {1.0f, 1.0f, 1.0f}, true);
             }
         } else {
-            // Force Edge embainhada atras das costas (-Z do bone[2]), apontando para BAIXO (-Y)
-            // pitch = +90 deg aponta a lamina +Z para baixo paralelo a coluna (ZERO corte no ombro!)
-            const Vec3 bp_world = local_to_world(mat_transform_point(bone_world_[2], {-0.14f, 0.16f, -0.20f}));
-            renderer.draw_model(sword_model_, bp_world, {kPi * 0.5f, yaw, 0.36f},
-                                {1.0f, 1.0f, 1.0f}, ambient_tint);
+            // Force Edge embainhada na diagonal das costas sobre o torax (bone 2):
+            // cabo (+empunhadura) atras do ombro direito, lamina apontando para baixo-esquerda atras do sobretudo.
+            const Mat34 m_sheath = mat_basis_z_up({0.30f, -0.952f, -0.055f},
+                                                  {0.0f, 0.0f, -1.0f},
+                                                  {-0.06f, 0.14f, -0.135f});
+            const Mat34 m_world_sw = mat_mul(m_dante_world, mat_mul(bone_world_[2], m_sheath));
+            renderer.draw_model_matrix(sword_model_, to_gu_matrix(m_world_sw), ambient_tint);
         }
     }
 
     // Ebony & Ivory (assets/dante/gun.dmcm) nas DUAS maos durante Shoot e AirShoot!
     if (gun_model_.is_loaded() && (state_ == DanteState::Shoot || state_ == DanteState::AirShoot)) {
-        const Vec3 r_hand = local_to_world(mat_transform_point(bone_world_[8],  {0.0f, 0.0f, 0.0f}));
-        const Vec3 l_hand = local_to_world(mat_transform_point(bone_world_[15], {0.0f, 0.0f, 0.0f}));
-        renderer.draw_model(gun_model_, r_hand, {0.0f, yaw, 0.0f}, {1.0f, 1.0f, 1.0f}, ambient_tint);
-        renderer.draw_model(gun_model_, l_hand, {0.0f, yaw, 0.0f}, {1.0f, 1.0f, 1.0f}, ambient_tint);
+        const Mat34 m_gun_local = mat_identity();
+        const Mat34 m_gun_r = mat_mul(m_dante_world, mat_mul(bone_world_[8], m_gun_local));
+        const Mat34 m_gun_l = mat_mul(m_dante_world, mat_mul(bone_world_[15], m_gun_local));
+        renderer.draw_model_matrix(gun_model_, to_gu_matrix(m_gun_r), ambient_tint);
+        renderer.draw_model_matrix(gun_model_, to_gu_matrix(m_gun_l), ambient_tint);
     }
 }
 

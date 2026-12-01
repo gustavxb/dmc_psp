@@ -59,7 +59,7 @@ void Texture::release() {
     swizzled_ = false;
 }
 
-bool Texture::load_from_file(const char* rel_path, GuRenderer& renderer) {
+bool Texture::load_from_file(const char* rel_path, GuRenderer& renderer, bool allow_vram) {
     release();
 
     SceUID fd = open_asset_ro(rel_path);
@@ -108,10 +108,10 @@ bool Texture::load_from_file(const char* rel_path, GuRenderer& renderer) {
         sceKernelDcacheWritebackRange(clut_buf, static_cast<unsigned int>(clut_bytes));
     }
 
-    // Tenta alocar pixels em VRAM (2 MB eDRAM); se cheia, usa RAM principal (64 MB) alinhada em 16 bytes
+    // Tenta alocar pixels em VRAM (2 MB eDRAM) quando permitido; caso contrario usa RAM (64 MB)
     const VramPoolMark vram_mark = renderer.mark_vram_texture_pool();
     bool placed_in_vram = false;
-    void* pix_buf = renderer.alloc_vram_bytes(hdr.data_bytes);
+    void* pix_buf = allow_vram ? renderer.alloc_vram_bytes(hdr.data_bytes) : nullptr;
     if (pix_buf) {
         placed_in_vram = true;
     } else {
@@ -121,7 +121,6 @@ bool Texture::load_from_file(const char* rel_path, GuRenderer& renderer) {
             sceIoClose(fd);
             return false;
         }
-        renderer.note_ram_texture_fallback(hdr.data_bytes);
     }
 
     if (sceIoRead(fd, pix_buf, hdr.data_bytes) != static_cast<int>(hdr.data_bytes)) {
