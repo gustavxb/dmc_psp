@@ -195,7 +195,7 @@ def convert_cutscene(
     input_path: str,
     out_dir: str,
     name: str,
-    fps: str = "30000/1001",
+    fps: str = "30/1",
     quality: int = 6,
     start: str = "",
     duration: str = "",
@@ -219,8 +219,15 @@ def convert_cutscene(
     if duration:
         trim_args += ["-t", duration]
 
-    # Fonte PS2 512x448 traz faixas pretas (letterbox) em cima/baixo: recorta antes de ajustar a 480x272
-    vf_chain = "crop=512:368:0:40,scale=480:272:force_original_aspect_ratio=decrease,pad=480:272:(ow-iw)/2:(oh-ih)/2:black,format=yuvj420p"
+    # Fonte PS2 512x448 tem DAR 4:3 (640x448) com letterbox 40px em cima/baixo:
+    # corrige PAR 4:3 antes de recortar letterbox e encaixar em 480x272 sem distorcer/esticar!
+    vf_chain = (
+        "scale=640:448:flags=lanczos,"
+        "crop=640:368:0:40,"
+        "scale=480:272:force_original_aspect_ratio=decrease:flags=lanczos,"
+        "pad=480:272:(ow-iw)/2:(oh-ih)/2:black,"
+        "setsar=1,format=yuvj420p"
+    )
 
     # 1) Extrai frames JPEG baseline 480x272
     cmd_vid = [
@@ -279,7 +286,7 @@ def main() -> int:
     p.add_argument("--preview-audio-dir", default="/home/gustavo_bispo/projetos/dmc_psp/extracted_preview/cutscenes_audio",
                    help="Copia .wav de conferencia para PC")
     p.add_argument("--from-ps2-dir", default="", help="Pasta data/movie da ISO do DMC1 para conversao automatica")
-    p.add_argument("--fps", default="30000/1001", help="Taxa de quadros alvo (padrao: 30000/1001 = 29.97 fps)")
+    p.add_argument("--fps", default="30/1", help="Taxa de quadros alvo (padrao: 30/1 = 30.00 fps nativo do PS2 PSS)")
     p.add_argument("--start", default="", help="Inicio do trecho (ex: 00:00:00)")
     p.add_argument("--duration", default="", help="Duracao do trecho em segundos")
     p.add_argument("--quality", type=int, default=6, help="Qualidade MJPEG ffmpeg -q:v (2=melhor, 8=menor; padrao: 6)")

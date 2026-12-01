@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <malloc.h>
 #include <pspaudio.h>
 #include <pspkernel.h>
 #include "core/types.hpp"
@@ -12,6 +13,22 @@ namespace dmc {
 namespace {
 
 constexpr int kBufFrames = PSP_AUDIO_SAMPLE_ALIGN(1024);
+constexpr size_t kBufBytes = static_cast<size_t>(kBufFrames) * 2u * sizeof(int16_t);
+
+inline int16_t soft_limit_s16(int32_t v) {
+    // Limiter suave acima de +-28000 para evitar clipping quadrado ao somar BGM + varios SFX
+    constexpr int32_t kKnee = 28000;
+    if (v > kKnee) {
+        int32_t ex = v - kKnee;
+        v = kKnee + (ex * 4767) / (ex + 4767);
+        if (v > 32767) v = 32767;
+    } else if (v < -kKnee) {
+        int32_t ex = -v - kKnee;
+        v = -kKnee - (ex * 4767) / (ex + 4767);
+        if (v < -32768) v = -32768;
+    }
+    return static_cast<int16_t>(v);
+}
 
 SceUID open_asset_ro(const char* rel_path) {
     char full[256];
@@ -93,11 +110,15 @@ int16_t* resample_to_44100_stereo(const int16_t* src,
     uint64_t pos_q16 = 0;
     for (uint32_t i = 0; i < out_frames; ++i) {
         uint32_t si = static_cast<uint32_t>(pos_q16 >> 16);
+        uint32_t frac = static_cast<uint32_t>(pos_q16 & 0xFFFFu);
         if (si >= src_frames) si = src_frames - 1u;
-        const int16_t l = (src_channels == 1) ? src[si] : src[si * 2u];
-        const int16_t r = (src_channels == 1) ? src[si] : src[si * 2u + 1u];
-        dst[i * 2u] = l;
-        dst[i * 2u + 1u] = r;
+        uint32_t si1 = (si + 1u < src_frames) ? (si + 1u) : si;
+        const int32_t l0 = (src_channels == 1) ? src[si]  : src[si * 2u];
+        const int32_t r0 = (src_channels == 1) ? src[si]  : src[si * 2u + 1u];
+        const int32_t l1 = (src_channels == 1) ? src[si1] : src[si1 * 2u];
+        const int32_t r1 = (src_channels == 1) ? src[si1] : src[si1 * 2u + 1u];
+        dst[i * 2u]      = static_cast<int16_t>(l0 + (((l1 - l0) * static_cast<int32_t>(frac)) >> 16));
+        dst[i * 2u + 1u] = static_cast<int16_t>(r0 + (((r1 - r0) * static_cast<int32_t>(frac)) >> 16));
         pos_q16 += step_q16;
     }
     return dst;
@@ -130,14 +151,34 @@ void AudioEngine::init() {
         return;
     }
 
+    dma_buf_[0] = static_cast<int16_t*>(memalign(64, kBufBytes));
+    dma_buf_[1] = static_cast<int16_t*>(memalign(64, kBufBytes));
+    if (!dma_buf_[0] || !dma_buf_[1]) {
+        if (dma_buf_[0]) { std::free(dma_buf_[0]); dma_buf_[0] = nullptr; }
+        if (dma_buf_[1]) { std::free(dma_buf_[1]); dma_buf_[1] = nullptr; }
+        sceAudioChRelease(channel_);
+        channel_ = -1;
+        if (audio_sema_ >= 0) {
+            sceKernelDeleteSema(audio_sema_);
+            audio_sema_ = -1;
+        }
+        return;
+    }
+    std::memset(dma_buf_[0], 0, kBufBytes);
+    std::memset(dma_buf_[1], 0, kBufBytes);
+    sceKernelDcacheWritebackRange(dma_buf_[0], static_cast<unsigned int>(kBufBytes));
+    sceKernelDcacheWritebackRange(dma_buf_[1], static_cast<unsigned int>(kBufBytes));
+
     running_ = true;
     AudioEngine* self = this;
-    thread_id_ = sceKernelCreateThread("dmc_audio", audio_thread_entry, 0x12, 0x6000,
+    thread_id_ = sceKernelCreateThread("dmc_audio", audio_thread_entry, 0x11, 0x6000,
                                        PSP_THREAD_ATTR_USER | PSP_THREAD_ATTR_VFPU, nullptr);
     if (thread_id_ >= 0) {
         sceKernelStartThread(thread_id_, sizeof(self), &self);
     } else {
         running_ = false;
+        std::free(dma_buf_[0]); dma_buf_[0] = nullptr;
+        std::free(dma_buf_[1]); dma_buf_[1] = nullptr;
         sceAudioChRelease(channel_);
         channel_ = -1;
         if (audio_sema_ >= 0) {
@@ -160,6 +201,8 @@ void AudioEngine::shutdown() {
             channel_ = -1;
         }
     }
+    if (dma_buf_[0]) { std::free(dma_buf_[0]); dma_buf_[0] = nullptr; }
+    if (dma_buf_[1]) { std::free(dma_buf_[1]); dma_buf_[1] = nullptr; }
 
     lock_audio();
     close_bgm_stream_locked();
@@ -194,22 +237,24 @@ void AudioEngine::load_default_dmc1_clips() {
     load_pair(AudioClip::HitImpact,    "assets/audio/hit.wav",       "assets/audio/hit.ogg",       false);
     load_pair(AudioClip::DevilTrigger, "assets/audio/dt.wav",        "assets/audio/dt.ogg",        false);
 
-    // BGM: prioriza streaming leve OGG (pasta bgm/ ou audio/) com fallback para WAV em RAM
-    if (!play_bgm_stream("assets/bgm/bgm_hall.ogg", true)) {
-        if (!play_bgm_stream("assets/audio/bgm_hall.ogg", true)) {
+    // Pre-carrega BGMs inteiras em RAM (64 MB) — zero I/O concorrente via usbhostfs durante o jogo!
+    lock_audio();
+    close_bgm_stream_locked();
+    unlock_audio();
+    battle_bgm_active_ = false;
+
+    const bool hall_ram = load_wav(AudioClip::BgmHall, "assets/bgm/bgm_hall.wav", true) ||
+                          load_ogg(AudioClip::BgmHall, "assets/bgm/bgm_hall.ogg", true);
+    load_wav(AudioClip::BgmBattle, "assets/bgm/bgm_battle.wav", true) ||
+        load_ogg(AudioClip::BgmBattle, "assets/bgm/bgm_battle.ogg", true);
+
+    if (!hall_ram) {
+        // Fallback legado para stream OGG apenas se nao couber ou faltar WAV/OGG em RAM
+        if (play_bgm_stream("assets/bgm/bgm_hall.ogg", true)) {
             lock_audio();
-            close_bgm_stream_locked();
+            bgm_stream_.playing = false;
             unlock_audio();
-            if (!load_wav(AudioClip::BgmHall, "assets/bgm/bgm_hall.wav", true)) {
-                load_wav(AudioClip::BgmHall, "assets/audio/bgm_hall.wav", true);
-            }
         }
-    }
-    // So comeca a tocar BGM no menu/missao quando play(BgmHall) for chamado
-    if (bgm_stream_loaded_) {
-        lock_audio();
-        bgm_stream_.playing = false;
-        unlock_audio();
     }
 }
 
@@ -273,12 +318,21 @@ bool AudioEngine::load_wav(AudioClip clip, const char* rel_path, bool loop) {
         } else if (std::memcmp(chunk_hdr, "data", 4) == 0) {
             if (!got_fmt || audio_fmt != 1 || bits_per_sample != 16 ||
                 (channels != 1 && channels != 2) ||
-                sample_rate == 0 || chunk_size == 0 || chunk_size > 12u * 1024u * 1024u) {
+                sample_rate == 0 || chunk_size == 0 || chunk_size > 16u * 1024u * 1024u) {
                 break;
             }
-            raw_data = static_cast<uint8_t*>(std::malloc(chunk_size));
+            raw_data = static_cast<uint8_t*>(memalign(64, chunk_size));
             if (!raw_data) break;
-            if (sceIoRead(fd, raw_data, chunk_size) != static_cast<int>(chunk_size)) {
+            uint32_t off = 0u;
+            constexpr uint32_t kReadBlock = 131072u;
+            while (off < chunk_size) {
+                const uint32_t rem = chunk_size - off;
+                const int want = static_cast<int>(rem < kReadBlock ? rem : kReadBlock);
+                const int rd = sceIoRead(fd, raw_data + off, want);
+                if (rd <= 0) break;
+                off += static_cast<uint32_t>(rd);
+            }
+            if (off != chunk_size) {
                 std::free(raw_data);
                 raw_data = nullptr;
                 break;
@@ -476,6 +530,35 @@ void AudioEngine::stop_bgm_stream() {
 }
 
 void AudioEngine::set_battle_music(bool battle) {
+    const int hall_idx = static_cast<int>(AudioClip::BgmHall);
+    const int bat_idx = static_cast<int>(AudioClip::BgmBattle);
+    const bool has_ram_hall = (clips_[hall_idx].stereo_pcm != nullptr && clips_[hall_idx].frames > 0);
+    const bool has_ram_bat = (clips_[bat_idx].stereo_pcm != nullptr && clips_[bat_idx].frames > 0);
+
+    if (has_ram_hall || has_ram_bat) {
+        const bool want_bat = battle && has_ram_bat;
+        lock_audio();
+        if (want_bat != battle_bgm_active_) {
+            clips_[hall_idx].playing = false;
+            clips_[bat_idx].playing = false;
+            if (want_bat) {
+                clips_[bat_idx].cursor = 0;
+                clips_[bat_idx].playing = true;
+            } else if (has_ram_hall) {
+                clips_[hall_idx].cursor = 0;
+                clips_[hall_idx].playing = true;
+            }
+            battle_bgm_active_ = want_bat;
+        } else {
+            const int active_idx = want_bat ? bat_idx : hall_idx;
+            if (clips_[active_idx].stereo_pcm && !clips_[active_idx].playing) {
+                clips_[active_idx].playing = true;
+            }
+        }
+        unlock_audio();
+        return;
+    }
+
     if (battle == battle_bgm_active_ && bgm_stream_loaded_) {
         if (!bgm_stream_.playing) play(AudioClip::BgmHall);
         return;
@@ -484,7 +567,6 @@ void AudioEngine::set_battle_music(bool battle) {
     if (play_bgm_stream(target, true)) {
         battle_bgm_active_ = battle;
     } else if (battle) {
-        // Fallback para tema da sala se bgm_battle nao abrir
         if (play_bgm_stream("assets/bgm/bgm_hall.ogg", true)) {
             battle_bgm_active_ = false;
         }
@@ -522,8 +604,9 @@ void AudioEngine::play(AudioClip clip) {
 void AudioEngine::stop(AudioClip clip) {
     const int idx = static_cast<int>(clip);
     if (idx < 0 || idx >= static_cast<int>(AudioClip::Count)) return;
-    if (clip == AudioClip::BgmHall && bgm_stream_loaded_) {
-        stop_bgm_stream();
+    if (clip == AudioClip::BgmHall) {
+        if (bgm_stream_loaded_) stop_bgm_stream();
+        clips_[static_cast<int>(AudioClip::BgmBattle)].playing = false;
     }
     clips_[idx].playing = false;
 }
@@ -542,9 +625,10 @@ int AudioEngine::audio_thread_entry(unsigned int /*args*/, void* argp) {
 }
 
 void AudioEngine::audio_loop() {
-    alignas(64) int16_t out_buf[kBufFrames * 2];
+    int buf_idx = 0;
 
     while (running_) {
+        int16_t* out_buf = dma_buf_[buf_idx];
         lock_audio();
         for (int i = 0; i < kBufFrames; ++i) {
             int32_t mix_l = 0;
@@ -555,7 +639,9 @@ void AudioEngine::audio_loop() {
                 if (!cd.playing || !cd.stereo_pcm) continue;
                 const uint32_t cur = cd.cursor;
                 if (cur < cd.frames) {
-                    const int vol_q8 = (c == static_cast<int>(AudioClip::BgmHall)) ? bgm_vol_q8_ : sfx_vol_q8_;
+                    const bool is_bgm = (c == static_cast<int>(AudioClip::BgmHall) ||
+                                         c == static_cast<int>(AudioClip::BgmBattle));
+                    const int vol_q8 = is_bgm ? bgm_vol_q8_ : sfx_vol_q8_;
                     mix_l += (static_cast<int32_t>(cd.stereo_pcm[cur * 2u]) * vol_q8) >> 8;
                     mix_r += (static_cast<int32_t>(cd.stereo_pcm[cur * 2u + 1u]) * vol_q8) >> 8;
                     const uint32_t next = cur + 1u;
@@ -587,18 +673,14 @@ void AudioEngine::audio_loop() {
                 }
             }
 
-            if (mix_l > 32767) mix_l = 32767;
-            if (mix_l < -32768) mix_l = -32768;
-            if (mix_r > 32767) mix_r = 32767;
-            if (mix_r < -32768) mix_r = -32768;
-
-            out_buf[i * 2]     = static_cast<int16_t>(mix_l);
-            out_buf[i * 2 + 1] = static_cast<int16_t>(mix_r);
+            out_buf[i * 2]     = soft_limit_s16(mix_l);
+            out_buf[i * 2 + 1] = soft_limit_s16(mix_r);
         }
         unlock_audio();
 
-        sceKernelDcacheWritebackRange(out_buf, static_cast<unsigned int>(sizeof(out_buf)));
+        sceKernelDcacheWritebackRange(out_buf, static_cast<unsigned int>(kBufBytes));
         sceAudioOutputBlocking(channel_, PSP_AUDIO_VOLUME_MAX, out_buf);
+        buf_idx ^= 1;
     }
 }
 

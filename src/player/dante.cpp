@@ -456,10 +456,16 @@ void Dante::sample_ps2_clip(int clip_idx, float time_sec, bool loop, Vec3 out_ro
 
     const Vec3* p0 = c.poses + f0 * kBoneCount;
     const Vec3* p1 = c.poses + f1 * kBoneCount;
+    auto lerp_ang = [](float a, float b, float t) {
+        float d = std::fmod(b - a + kPi, kTwoPi);
+        if (d < 0.0f) d += kTwoPi;
+        d -= kPi;
+        return a + d * t;
+    };
     for (int b = 1; b <= 19; ++b) {
-        out_rot[b].x = lerpf(p0[b].x, p1[b].x, alpha);
-        out_rot[b].y = lerpf(p0[b].y, p1[b].y, alpha);
-        out_rot[b].z = lerpf(p0[b].z, p1[b].z, alpha);
+        out_rot[b].x = lerp_ang(p0[b].x, p1[b].x, alpha);
+        out_rot[b].y = lerp_ang(p0[b].y, p1[b].y, alpha);
+        out_rot[b].z = lerp_ang(p0[b].z, p1[b].z, alpha);
     }
 }
 
@@ -614,12 +620,17 @@ void Dante::update_skeleton_and_skin(float dt) {
         target[25].x += 0.65f * dip;
     }
 
-    // 3) Cross-fade suave entre poses
-    const float blend = clampf(dt * 15.0f, 0.0f, 1.0f);
+    // 3) Cross-fade suave entre poses pelo menor caminho angular (evita saltos de +-180 graus)
+    const float blend = clampf(dt * 14.0f, 0.0f, 1.0f);
+    auto wrap_ang = [](float a) {
+        float r = std::fmod(a + kPi, kTwoPi);
+        if (r < 0.0f) r += kTwoPi;
+        return r - kPi;
+    };
     for (int i = 0; i < kBoneCount; ++i) {
-        bone_rot_[i].x = lerpf(bone_rot_[i].x, target[i].x, blend);
-        bone_rot_[i].y = lerpf(bone_rot_[i].y, target[i].y, blend);
-        bone_rot_[i].z = lerpf(bone_rot_[i].z, target[i].z, blend);
+        bone_rot_[i].x = wrap_ang(bone_rot_[i].x + wrap_ang(target[i].x - bone_rot_[i].x) * blend);
+        bone_rot_[i].y = wrap_ang(bone_rot_[i].y + wrap_ang(target[i].y - bone_rot_[i].y) * blend);
+        bone_rot_[i].z = wrap_ang(bone_rot_[i].z + wrap_ang(target[i].z - bone_rot_[i].z) * blend);
     }
 
     // Rotacao direta do rolamento na raiz sem causar "desenrolamento" reverso ao sair do estado

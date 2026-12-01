@@ -419,15 +419,13 @@ bool CutsceneManager::update(float dt, const InputState& input, Dante& dante, Au
         const float fps = static_cast<float>(fmv_hdr_.fps_num) / static_cast<float>(fmv_hdr_.fps_den);
         const uint32_t target_frame = static_cast<uint32_t>(elapsed_ * fps);
         const bool audio_done = !fmv_audio_.is_active() || !fmv_audio_.is_playing();
-        if (target_frame >= fmv_hdr_.frame_count && audio_done) {
+        // Encerra suavemente no fim do video/audio sem congelar no ultimo frame
+        if (target_frame >= fmv_hdr_.frame_count || (audio_done && elapsed_ >= duration_ - 0.5f)) {
             stop(audio);
             return false;
         }
-        const uint32_t clamped_frame = (target_frame < fmv_hdr_.frame_count)
-            ? target_frame
-            : (fmv_hdr_.frame_count - 1u);
-        if (static_cast<int32_t>(clamped_frame) != decoded_frame_) {
-            decode_fmv_frame(clamped_frame);
+        if (static_cast<int32_t>(target_frame) != decoded_frame_) {
+            decode_fmv_frame(target_frame);
         }
         return true;
     }

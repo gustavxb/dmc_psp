@@ -139,17 +139,26 @@ def resample_linear(samples: list, src_rate: int, dst_rate: int = 44100) -> list
     return out
 
 
-def write_stereo_wav(path: str, left: list, right: list, rate: int = 44100):
+def write_stereo_wav(path: str, left: list, right: list, rate: int = 44100, target_peak: int = 25500, preview_copy: str = None):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     n = min(len(left), len(right))
+    if n <= 0:
+        return
+    peak = max(max(abs(x) for x in left[:n]), max(abs(x) for x in right[:n]))
+    gain = (target_peak / float(peak)) if peak > target_peak else 1.0
     raw = bytearray(n * 4)
     for i in range(n):
-        struct.pack_into("<hh", raw, i * 4, left[i], right[i])
+        lv = max(-32768, min(32767, int(round(left[i] * gain))))
+        rv = max(-32768, min(32767, int(round(right[i] * gain))))
+        struct.pack_into("<hh", raw, i * 4, lv, rv)
     with wave.open(path, "wb") as wf:
         wf.setnchannels(2)
         wf.setsampwidth(2)
         wf.setframerate(rate)
         wf.writeframes(bytes(raw))
+    if preview_copy:
+        os.makedirs(os.path.dirname(preview_copy), exist_ok=True)
+        shutil.copy2(path, preview_copy)
 
 
 def swizzle_psp_16x8(src: bytes, width_bytes: int, height: int) -> bytes:
@@ -492,8 +501,8 @@ def _find_ffmpeg() -> str:
     return shutil.which("ffmpeg") or "ffmpeg"
 
 
-def extract_xag_bgm(xag_path: str, start_off: int, max_seconds: float, out_ogg: str, preview_wav: str = None):
-    """Decodifica faixa BGM real de .XAG PS2 (interleave estereo 0x4000 VAG ADPCM @ 44.1kHz) -> .ogg."""
+def extract_xag_bgm(xag_path: str, start_off: int, max_seconds: float, out_wav: str, out_ogg: str = None, preview_wav: str = None):
+    """Decodifica faixa BGM real de .XAG PS2 (interleave estereo 0x4000 VAG ADPCM @ 44.1kHz) -> .wav limpo (RAM) + .ogg."""
     from array import array
     block_sz = 0x4000
     max_samples = int(max_seconds * 44100)
@@ -518,38 +527,120 @@ def extract_xag_bgm(xag_path: str, start_off: int, max_seconds: float, out_ogg: 
     if n < 44100:
         raise RuntimeError(f"BGM XAG curta/invalida em {xag_path}+0x{start_off:X} ({n} samples)")
     left, right = left[:n], right[:n]
-    os.makedirs(os.path.dirname(out_ogg), exist_ok=True)
-    tmp_wav = out_ogg + ".tmp.wav"
+
+    # Crossfade suave de 1.2s nas pontas para loop continuo sem estalo + headroom -3 dB (pico 23000)
+    xf = min(int(1.2 * 44100), n // 6)
+    if xf > 64:
+        for i in range(xf):
+            t = i / float(xf)
+            left[i] = int(round(left[i] * t + left[n - xf + i] * (1.0 - t)))
+            right[i] = int(round(right[i] * t + right[n - xf + i] * (1.0 - t)))
+        left = left[: n - xf]
+        right = right[: n - xf]
+        n = len(left)
+
+    peak = max(max(abs(x) for x in left), max(abs(x) for x in right))
+    gain = (23000.0 / float(peak)) if peak > 23000 else 1.0
     arr = array("h", [0]) * (n * 2)
-    arr[0::2] = array("h", left)
-    arr[1::2] = array("h", right)
+    for i in range(n):
+        arr[i * 2] = max(-32768, min(32767, int(round(left[i] * gain))))
+        arr[i * 2 + 1] = max(-32768, min(32767, int(round(right[i] * gain))))
     if sys.byteorder != "little":
         arr.byteswap()
-    with wave.open(tmp_wav, "wb") as wf:
+
+    os.makedirs(os.path.dirname(out_wav), exist_ok=True)
+    with wave.open(out_wav, "wb") as wf:
         wf.setnchannels(2)
         wf.setsampwidth(2)
         wf.setframerate(44100)
         wf.writeframes(arr.tobytes())
     if preview_wav:
         os.makedirs(os.path.dirname(preview_wav), exist_ok=True)
-        shutil.copy2(tmp_wav, preview_wav)
-    ffmpeg_bin = _find_ffmpeg()
-    subprocess.run(
-        [ffmpeg_bin, "-y", "-v", "error", "-i", tmp_wav, "-af", "volume=0.85", "-c:a", "libvorbis", "-q:a", "3", out_ogg],
-        check=True,
-    )
-    os.remove(tmp_wav)
-    print(f"[BGM]   {os.path.basename(xag_path)}@0x{start_off:X} -> {out_ogg} ({n/44100:.2f}s stereo, {os.path.getsize(out_ogg)//1024} KB)")
+        shutil.copy2(out_wav, preview_wav)
+    if out_ogg:
+        ffmpeg_bin = _find_ffmpeg()
+        subprocess.run(
+            [ffmpeg_bin, "-y", "-v", "error", "-i", out_wav, "-c:a", "libvorbis", "-q:a", "3", out_ogg],
+            check=True,
+        )
+    print(f"[BGM]   {os.path.basename(xag_path)}@0x{start_off:X} -> {out_wav} ({n/44100:.2f}s stereo 44.1kHz, {os.path.getsize(out_wav)//1024} KB)")
 
 
-def extract_all_audio(dmc_data: str, out_audio_dir: str):
+def extract_first_red_orb_card(dmc_data: str, out_dmct: str, preview_png: str = None):
+    """Compoe tela classica do 1o Red Orb com 100% arte real da ISO: SH_IMG_U.ITM[0] + ITEM_BIG.ITM[2]."""
+    def decode_itm_slot_rgba(itm_path: str, slot_idx: int):
+        with open(itm_path, "rb") as f:
+            d = f.read()
+        pos, offs = 0, []
+        while True:
+            i = d.find(b"TIM2", pos)
+            if i < 0:
+                break
+            offs.append(i)
+            pos = i + 4
+        s = offs[slot_idx]
+        e = offs[slot_idx + 1] if (slot_idx + 1) < len(offs) else len(d)
+        b = d[s:e]
+        _, _, img_sz, hdr_sz, _, _, _, _, img_t, w, h = struct.unpack_from("<IIIHHBBBBHH", b, 16)
+        pix_off = 16 + hdr_sz
+        if img_t == 3:
+            rgba = b[pix_off : pix_off + w * h * 4]
+        elif img_t == 5:
+            clut = unswizzle_ps2_clut256(b[pix_off + img_sz : pix_off + img_sz + 1024])
+            rgba = indices_to_rgba(b[pix_off : pix_off + w * h], clut)
+        else:
+            raise RuntimeError(f"TIM2 img_t={img_t} nao suportado em {itm_path}")
+        return w, h, rgba
+
+    bw, bh, bg_rgba = decode_itm_slot_rgba(ci_path(dmc_data, "Status_u/sh_img_u.itm"), 0)
+    ow, oh, orb_rgba = decode_itm_slot_rgba(ci_path(dmc_data, "Status/item_big.itm"), 2)
+
+    # Monta canvas 480x272: fundo pergaminho gotico real + Red Orb gigante a esquerda com alpha blend
+    cw, ch = 480, 272
+    canvas = bytearray(cw * ch * 4)
+    for y in range(ch):
+        sy = min(bh - 1, int(y * bh / float(ch)))
+        for x in range(cw):
+            sx = min(bw - 1, int(x * bw / float(cw)))
+            si = (sy * bw + sx) * 4
+            di = (y * cw + x) * 4
+            canvas[di + 0] = int(bg_rgba[si + 0] * 0.65)
+            canvas[di + 1] = int(bg_rgba[si + 1] * 0.65)
+            canvas[di + 2] = int(bg_rgba[si + 2] * 0.65)
+            canvas[di + 3] = 255
+
+    # Red Orb real (156x156) posicionado em x=26, y=54
+    dst_sz = 156
+    ox0, oy0 = 26, 54
+    for dy in range(dst_sz):
+        sy = min(oh - 1, int(dy * oh / float(dst_sz)))
+        for dx in range(dst_sz):
+            sx = min(ow - 1, int(dx * ow / float(dst_sz)))
+            si = (sy * ow + sx) * 4
+            a = orb_rgba[si + 3] / 255.0
+            if a <= 0.02:
+                continue
+            di = ((oy0 + dy) * cw + (ox0 + dx)) * 4
+            inv = 1.0 - a
+            canvas[di + 0] = min(255, int(orb_rgba[si + 0] * a + canvas[di + 0] * inv))
+            canvas[di + 1] = min(255, int(orb_rgba[si + 1] * a + canvas[di + 1] * inv))
+            canvas[di + 2] = min(255, int(orb_rgba[si + 2] * a + canvas[di + 2] * inv))
+
+    if preview_png:
+        write_png_rgba(preview_png, cw, ch, bytes(canvas))
+    save_dmct_5650_from_rgba(out_dmct, 512, 512, cw, ch, bytes(canvas), 480, 272)
+    print(f"[UI]    SH_IMG_U.ITM[0] + ITEM_BIG.ITM[2] (Red Orb) -> {out_dmct}")
+
+
+def extract_all_audio(dmc_data: str, out_audio_dir: str, preview_audio_dir: str = None):
     with open(ci_path(dmc_data, "Etc/first.dat"), "rb") as f:
         fd = f.read()
 
     bd9_off = 0x109000
     left = decode_vag(fd[bd9_off : bd9_off + 0x144C0])
     right = decode_vag(fd[bd9_off + 0x144C0 : bd9_off + 0x28980])
-    write_stereo_wav(os.path.join(out_audio_dir, "dmc_title.wav"), left, right, 44100)
+    prev = os.path.join(preview_audio_dir, "dmc_title.wav") if preview_audio_dir else None
+    write_stereo_wav(os.path.join(out_audio_dir, "dmc_title.wav"), left, right, 44100, preview_copy=prev)
     print(f"[SFX]   first.dat Bank9 -> dmc_title.wav ({len(left)/44100:.2f}s stereo)")
 
     def dump_vagi_bank(raw_bytes: bytes, vagi_off: int, bd_off: int, bd_sz: int, mapping: dict):
@@ -569,7 +660,8 @@ def extract_all_audio(dmc_data: str, out_audio_dir: str):
             pcm = decode_vag(raw_bytes[bd_off + addr : bd_off + nxt])
             if pcm:
                 pcm44 = resample_linear(pcm, rate, 44100)
-                write_stereo_wav(os.path.join(out_audio_dir, fname), pcm44, pcm44, 44100)
+                p_copy = os.path.join(preview_audio_dir, fname) if preview_audio_dir else None
+                write_stereo_wav(os.path.join(out_audio_dir, fname), pcm44, pcm44, 44100, preview_copy=p_copy)
                 print(f"[SFX]   bank[{idx}] ({rate}Hz) -> {fname} ({len(pcm44)/44100:.2f}s)")
 
     dump_vagi_bank(fd, 0xE1070, 0xE2800, 0x25850, {
@@ -975,13 +1067,17 @@ def write_dmcm_v2(out_path: str, submesh_buckets: dict):
     return voff // 3, len(submeshes), min_v, max_v, written_keys
 
 
+def _wrap_pi(a: float) -> float:
+    return ((a + math.pi) % (2.0 * math.pi)) - math.pi
+
+
 def eval_hermite_track(frames, keys, frame_f: float) -> float:
     if not frames or not keys:
         return 0.0
     if frame_f <= frames[0] or len(frames) == 1:
-        return keys[0][0]
+        return _wrap_pi(keys[0][0])
     if frame_f >= frames[-1]:
-        return keys[-1][0]
+        return _wrap_pi(keys[-1][0])
     for i in range(len(frames) - 1):
         f0, f1 = frames[i], frames[i + 1]
         if f0 <= frame_f <= f1:
@@ -995,12 +1091,18 @@ def eval_hermite_track(frames, keys, frame_f: float) -> float:
             h10 = t3 - 2.0 * t2 + t
             h01 = -2.0 * t3 + 3.0 * t2
             h11 = t3 - t2
-            return h00 * p0 + h10 * (m0 * dt) + h01 * p1 + h11 * (m1 * dt)
-    return keys[-1][0]
+            val = h00 * p0 + h10 * (m0 * dt) + h01 * p1 + h11 * (m1 * dt)
+            # Protege contra overshoot de tangentes Hermite usando menor caminho angular
+            lo, hi = min(p0, p1) - 0.85, max(p0, p1) + 0.85
+            if not math.isfinite(val) or val < lo or val > hi:
+                d = _wrap_pi(p1 - p0)
+                val = p0 + d * t
+            return _wrap_pi(val)
+    return _wrap_pi(keys[-1][0])
 
 
 def decode_ps2_anim_clip(pl: bytes, anim_idx: int, sample_step: int = 2):
-    """Decodifica um clipe real de pl00.pld[06] para frames de 28 ossos (Euler XYZ em radianos)."""
+    """Decodifica um clipe real de pl00.pld[06] para frames de 28 ossos (bone_id = cids[ci] exato)."""
     s6 = 0x042C20
     n_anim = struct.unpack_from("<I", pl, s6)[0]
     if anim_idx >= n_anim:
@@ -1020,12 +1122,12 @@ def decode_ps2_anim_clip(pl: bytes, anim_idx: int, sample_step: int = 2):
     parsed_bones = {}
     for ci in range(n_ch):
         bid_raw = cids[ci]
-        if 3 <= ci <= 20:
-            bone_id = ci - 2
-        else:
+        # 0xFF = translacao da raiz; bit 0x80 = canal especial/IK. Ossos 1..19 usam bid_raw literal!
+        if bid_raw == 0xFF or (bid_raw & 0x80):
             continue
-        if (bid_raw & 0x80):
+        if bid_raw < 1 or bid_raw > 19:
             continue
+        bone_id = bid_raw
 
         p = ptrs[ci]
         if p == 0 or p + 12 > len(a):
@@ -1247,7 +1349,9 @@ def extract_dante_and_weapons(dmc_data: str, out_dir: str, preview_dir: str):
         sf.write(all_skin)
     print(f"[DANTE] pl00.pld (sec[0]+sec[2]) -> dante.dmcm + dante.obj ({tris * 3} verts, {tris} tris, {nsub} submeshes, Y=[{bmin[1]:.2f}..{bmax[1]:.2f}m])")
 
-    clip_map = [65, 1, 5, 7, 57, 61, 27, 155]
+    # Clipes reais verificados de PL00.PLD[06]:
+    # [0]=Idle(1), [1]=Walk(27), [2]=Run(3), [3..5]=Combos(131,193,203), [6]=Jump(67), [7]=Dodge(155)
+    clip_map = [1, 27, 3, 131, 193, 203, 67, 155]
     baked_clips = []
     for cid in clip_map:
         frames = decode_ps2_anim_clip(pl, cid, sample_step=2)
@@ -1783,16 +1887,20 @@ def main():
     extract_itm_slot_to_dmct(ci_path(dmc_data, "Status/result.itm"), 0,
                              os.path.join(proj_assets, "ui/mission_clear.dmct"),
                              os.path.join(hud_prev, "mission_clear.png"))
+    extract_first_red_orb_card(dmc_data, os.path.join(proj_assets, "ui/first_red_orb.dmct"),
+                               os.path.join(hud_prev, "first_red_orb.png"))
     extract_hud_atlas(dmc_data, os.path.join(proj_assets, "ui/hud_dmc1.dmct"), hud_prev)
 
-    extract_all_audio(dmc_data, os.path.join(proj_assets, "audio"))
-    bgm_prev = os.path.join(preview_root, "bgm")
-    extract_xag_bgm(ci_path(dmc_data, "Ads/event.xag"), 0xBDB300, 48.0,
+    ingame_audio_prev = os.path.join(preview_root, "ingame_audio")
+    extract_all_audio(dmc_data, os.path.join(proj_assets, "audio"), ingame_audio_prev)
+    extract_xag_bgm(ci_path(dmc_data, "Ads/event.xag"), 0xBDB300, 36.0,
+                    os.path.join(proj_assets, "bgm/bgm_hall.wav"),
                     os.path.join(proj_assets, "bgm/bgm_hall.ogg"),
-                    os.path.join(bgm_prev, "bgm_hall.wav"))
-    extract_xag_bgm(ci_path(dmc_data, "Ads/battle.xag"), 0x000080, 48.0,
+                    os.path.join(ingame_audio_prev, "bgm_hall.wav"))
+    extract_xag_bgm(ci_path(dmc_data, "Ads/battle.xag"), 0x000080, 36.0,
+                    os.path.join(proj_assets, "bgm/bgm_battle.wav"),
                     os.path.join(proj_assets, "bgm/bgm_battle.ogg"),
-                    os.path.join(bgm_prev, "bgm_battle.wav"))
+                    os.path.join(ingame_audio_prev, "bgm_battle.wav"))
 
     extract_dante_and_weapons(dmc_data, os.path.join(proj_assets, "dante"), dante_prev)
     extract_marionette(dmc_data, os.path.join(proj_assets, "enemies"), mari_prev)

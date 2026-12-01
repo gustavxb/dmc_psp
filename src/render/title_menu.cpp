@@ -82,6 +82,12 @@ void TitleMenu::open_pause(AppScreen return_to) {
     state_timer_ = 0.0f;
 }
 
+void TitleMenu::open_first_red_orb(GuRenderer& renderer) {
+    mission_card_.load_from_file("assets/ui/first_red_orb.dmct", renderer, false);
+    screen_ = AppScreen::FirstRedOrb;
+    state_timer_ = 0.0f;
+}
+
 void TitleMenu::open_mission_clear(GuRenderer& renderer, const MissionResults& results) {
     last_results_ = results;
     mission_card_.load_from_file("assets/ui/mission_clear.dmct", renderer, false);
@@ -188,6 +194,14 @@ MenuCommand TitleMenu::update(float dt, const InputState& input, AudioEngine& au
                 else if (cursor_ == 1) return MenuCommand::ReloadAssets;
                 else if (cursor_ == 2) return MenuCommand::ReturnTitle;
                 else return MenuCommand::ExitApp;
+            }
+            break;
+
+        case AppScreen::FirstRedOrb:
+            if (state_timer_ >= 0.45f && confirm) {
+                audio.play(AudioClip::MenuConfirm);
+                mission_card_.release();
+                screen_ = AppScreen::InGame;
             }
             break;
 
@@ -338,6 +352,29 @@ void TitleMenu::render_2d(GuRenderer& r,
             }
             font::draw_text_centered(r, "X: CONFIRM   O / SELECT: RESUME", cx, 232.0f, 1.2f,
                                      rgba8(215, 205, 140, 235));
+            break;
+        }
+
+        case AppScreen::FirstRedOrb: {
+            r.draw_rect_2d(0.0f, 0.0f, 480.0f, 272.0f, rgba8(6, 2, 4, 255));
+            if (mission_card_.is_valid()) {
+                r.draw_textured_rect_2d(mission_card_, 0.0f, 0.0f, 480.0f, 272.0f,
+                                        0.0f, 0.0f, 480.0f, 272.0f);
+            }
+            r.draw_rect_2d(194.0f, 38.0f, 268.0f, 188.0f, rgba8(10, 4, 8, 190));
+            r.draw_rect_2d(194.0f, 38.0f, 268.0f, 3.0f, rgba8(225, 36, 46, 245));
+            font::draw_text_shadow(r, "RED ORB", 210.0f, 52.0f, 2.4f, rgba8(255, 68, 72, 255));
+            font::draw_text_shadow(r, "CRYSTALLIZED DEMON BLOOD.", 210.0f, 94.0f, 1.25f, rgba8(242, 232, 224, 250));
+            font::draw_text_shadow(r, "COLLECT THEM TO BREAK SEALS", 210.0f, 118.0f, 1.2f, rgba8(225, 215, 210, 240));
+            font::draw_text_shadow(r, "AND POWER UP YOUR SKILLS.", 210.0f, 138.0f, 1.2f, rgba8(225, 215, 210, 240));
+            if (std::fmod(elapsed_time, 1.0f) < 0.72f) {
+                font::draw_text_shadow(r, "PRESS X OR O TO CONTINUE", 210.0f, 190.0f, 1.25f,
+                                       rgba8(255, 222, 132, 250));
+            }
+            float fade = (state_timer_ < 0.25f) ? (1.0f - state_timer_ / 0.25f) : 0.0f;
+            if (fade > 0.01f) {
+                r.draw_rect_2d(0.0f, 0.0f, 480.0f, 272.0f, rgba8(0, 0, 0, static_cast<uint8_t>(fade * 255.0f)));
+            }
             break;
         }
 

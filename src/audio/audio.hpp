@@ -13,7 +13,8 @@ enum class AudioClip : uint8_t {
     Gunshot,        // assets/audio/gun.wav/.ogg
     HitImpact,      // assets/audio/hit.wav/.ogg
     DevilTrigger,   // assets/audio/dt.wav/.ogg
-    BgmHall,        // assets/bgm/bgm_hall.ogg ou assets/audio/bgm_hall.wav (loop)
+    BgmHall,        // assets/bgm/bgm_hall.wav (pre-carregado na RAM 64MB, loop)
+    BgmBattle,      // assets/bgm/bgm_battle.wav (pre-carregado na RAM 64MB, loop)
     Count
 };
 
@@ -92,9 +93,10 @@ private:
     BgmStream bgm_stream_{};
     bool bgm_stream_loaded_ = false;
     bool battle_bgm_active_ = false;
-    int sfx_vol_q8_ = 256;
-    int bgm_vol_q8_ = 192;
+    int sfx_vol_q8_ = 200;
+    int bgm_vol_q8_ = 160;
 
+    int16_t* dma_buf_[2]{nullptr, nullptr};
     int audio_sema_ = -1;
     int channel_ = -1;
     int thread_id_ = -1;

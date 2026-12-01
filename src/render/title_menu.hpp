@@ -20,6 +20,7 @@ enum class AppScreen : uint8_t {
     Cutscene,            // FMV pre-renderizada (.dmv + .wav) ou panoramica in-engine
     InGame,              // Missao 1 canonica (r121 -> r100 -> r101 -> r103 -> r11c -> r11b)
     Paused,              // SELECT / START durante gameplay
+    FirstRedOrb,         // Tela classica ao coletar o 1o Red Orb (SH_IMG_U + ITEM_BIG Red Orb)
     MissionClear,        // Tela real de resultados PS2 (RESULT.ITM + Time/Style/Orbs)
     GameOver             // Tela real "YOU ARE DEAD" (DEAD.TM2)
 };
@@ -82,6 +83,7 @@ public:
     void release_mission_card();
     int mission_id() const { return mission_id_; }
     void open_pause(AppScreen return_to);
+    void open_first_red_orb(GuRenderer& renderer);
     void open_mission_clear(GuRenderer& renderer, const MissionResults& results);
     void open_game_over(GuRenderer& renderer);
     void set_screen(AppScreen s) { screen_ = s; }

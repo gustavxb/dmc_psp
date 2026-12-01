@@ -126,6 +126,7 @@ int main() {
     int current_mission = 1;
     bool seal_broken = false;
     bool has_rusty_key = false;
+    bool first_red_orb_shown = false;
     bool r11c_cleared = false;
     bool r11b_cleared = false;
     bool prev_had_enemies = false;
@@ -167,6 +168,7 @@ int main() {
         clear_delay = -1.0f;
         seal_broken = false;
         has_rusty_key = false;
+        first_red_orb_shown = false;
         r11c_cleared = false;
         r11b_cleared = false;
         prev_had_enemies = false;
@@ -426,6 +428,15 @@ int main() {
                             best_style = style.rank();
                         }
 
+                        // Tela classica ao coletar o PRIMEIRO Red Orb da campanha (0 bytes de VRAM)
+                        if (!first_red_orb_shown && enemies.red_orbs() > 0 && fade_state == FadeState::None) {
+                            first_red_orb_shown = true;
+                            hitstop.reset();
+                            lock_on.reset();
+                            audio.play(dmc::AudioClip::MenuConfirm);
+                            menu.open_first_red_orb(renderer);
+                        }
+
                         // Monitora estado do combate para musica e liberacao da sala
                         const int alive = enemies.alive_count();
                         if (prev_had_enemies && alive == 0) {
@@ -543,6 +554,7 @@ int main() {
             rscr == dmc::AppScreen::TitleMenu ||
             rscr == dmc::AppScreen::MissionIntro ||
             rscr == dmc::AppScreen::AssetStatus ||
+            rscr == dmc::AppScreen::FirstRedOrb ||
             rscr == dmc::AppScreen::MissionClear ||
             rscr == dmc::AppScreen::GameOver) {
             renderer.begin_frame(dmc::rgba8(6, 4, 8));
