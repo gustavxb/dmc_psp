@@ -85,13 +85,34 @@ int CameraDirector::pick_best_zone(const Vec3& player_pos) const {
             }
         }
     }
+    if (best_idx < 0) {
+        // Fallback: escolhe a zona de camera mais proxima em 3D (peso maior em Y para multi-andares)
+        float best_dist2 = 1e18f;
+        for (int i = 0; i < zone_count_; ++i) {
+            const AABB& b = zones_[i].volume;
+            const float dx = (player_pos.x < b.min.x) ? (b.min.x - player_pos.x)
+                           : (player_pos.x > b.max.x) ? (player_pos.x - b.max.x) : 0.0f;
+            const float dy = (player_pos.y < b.min.y) ? (b.min.y - player_pos.y)
+                           : (player_pos.y > b.max.y) ? (player_pos.y - b.max.y) : 0.0f;
+            const float dz = (player_pos.z < b.min.z) ? (b.min.z - player_pos.z)
+                           : (player_pos.z > b.max.z) ? (player_pos.z - b.max.z) : 0.0f;
+            const float d2 = dx * dx + dz * dz + (dy * dy) * 4.0f;
+            if (d2 < best_dist2) {
+                best_dist2 = d2;
+                best_idx = i;
+            }
+        }
+    }
     if (best_idx < 0) return active_index_;
 
-    // Histerese anti-jitter na borda da zona ativa (0.14m): so troca para zona de mesma ou maior
-    // hierarquia depois que Dante sair da margem de histerese da zona atual.
+    // Histerese anti-jitter na borda da zona ativa (0.14m em XZ e 0.25m em Y): so troca para zona
+    // de mesma ou maior hierarquia depois que Dante sair da margem de histerese da zona atual.
     if (best_idx != active_index_) {
-        const float cur_area = zone_xz_area(zones_[active_index_].volume);
-        const bool stayed_with_margin = contains_xz_expanded(zones_[active_index_].volume, player_pos, 0.14f);
+        const AABB& cur_vol = zones_[active_index_].volume;
+        const float cur_area = zone_xz_area(cur_vol);
+        const bool stayed_y = player_pos.y >= (cur_vol.min.y - 0.25f) &&
+                              player_pos.y <= (cur_vol.max.y + 0.25f);
+        const bool stayed_with_margin = stayed_y && contains_xz_expanded(cur_vol, player_pos, 0.14f);
         if (stayed_with_margin && best_area >= cur_area * 0.99f) {
             return active_index_;
         }

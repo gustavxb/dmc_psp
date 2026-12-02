@@ -1102,7 +1102,7 @@ def eval_hermite_track(frames, keys, frame_f: float) -> float:
 
 
 def decode_ps2_anim_clip(pl: bytes, anim_idx: int, sample_step: int = 2):
-    """Decodifica um clipe real de pl00.pld[06] para frames de 28 ossos (bone_id = cids[ci] exato)."""
+    """Decodifica um clipe real de pl00.pld[06] para frames de 28 ossos (cids 1-indexed: bone_id = cids[ci] - 1)."""
     s6 = 0x042C20
     n_anim = struct.unpack_from("<I", pl, s6)[0]
     if anim_idx >= n_anim:
@@ -1122,12 +1122,13 @@ def decode_ps2_anim_clip(pl: bytes, anim_idx: int, sample_step: int = 2):
     parsed_bones = {}
     for ci in range(n_ch):
         bid_raw = cids[ci]
-        # 0xFF = translacao da raiz; bit 0x80 = canal especial/IK. Ossos 1..19 usam bid_raw literal!
+        # 0xFF = translacao da raiz; bit 0x80 = canal especial/IK.
+        # Em PL00.PLD[06], os bone IDs sao 1-indexed (0x01=Root, 0x02=Waist .. 0x13=L Fingers B)!
         if bid_raw == 0xFF or (bid_raw & 0x80):
             continue
-        if bid_raw < 1 or bid_raw > 19:
+        bone_id = bid_raw - 1
+        if bone_id < 1 or bone_id > 18:
             continue
-        bone_id = bid_raw
 
         p = ptrs[ci]
         if p == 0 or p + 12 > len(a):
@@ -1350,8 +1351,8 @@ def extract_dante_and_weapons(dmc_data: str, out_dir: str, preview_dir: str):
     print(f"[DANTE] pl00.pld (sec[0]+sec[2]) -> dante.dmcm + dante.obj ({tris * 3} verts, {tris} tris, {nsub} submeshes, Y=[{bmin[1]:.2f}..{bmax[1]:.2f}m])")
 
     # Clipes reais verificados de PL00.PLD[06]:
-    # [0]=Idle(1), [1]=Walk(27), [2]=Run(3), [3..5]=Combos(131,193,203), [6]=Jump(67), [7]=Dodge(155)
-    clip_map = [1, 27, 3, 131, 193, 203, 67, 155]
+    # [0]=Idle(1), [1]=Walk(45), [2]=Run(3), [3..5]=Combos(131,193,203), [6]=Jump(67), [7]=Dodge(155)
+    clip_map = [1, 45, 3, 131, 193, 203, 67, 155]
     baked_clips = []
     for cid in clip_map:
         frames = decode_ps2_anim_clip(pl, cid, sample_step=2)

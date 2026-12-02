@@ -462,7 +462,7 @@ void Dante::sample_ps2_clip(int clip_idx, float time_sec, bool loop, Vec3 out_ro
         d -= kPi;
         return a + d * t;
     };
-    for (int b = 1; b <= 19; ++b) {
+    for (int b = 1; b <= 18; ++b) {
         out_rot[b].x = lerp_ang(p0[b].x, p1[b].x, alpha);
         out_rot[b].y = lerp_ang(p0[b].y, p1[b].y, alpha);
         out_rot[b].z = lerp_ang(p0[b].z, p1[b].z, alpha);

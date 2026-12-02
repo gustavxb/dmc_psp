@@ -70,18 +70,26 @@ void Room::build_floor_mesh() {
         return;
     }
     const TexturedVertex* verts = model_.vertices();
-    const uint32_t total = model_.total_vertices();
-    const uint32_t ntris = total / 3u;
-    if (ntris == 0) return;
+    if (!verts) return;
+
+    auto is_floor_tri = [](const TexturedVertex& a, const TexturedVertex& b, const TexturedVertex& c) {
+        const float e1x = b.x - a.x, e1y = b.y - a.y, e1z = b.z - a.z;
+        const float e2x = c.x - a.x, e2y = c.y - a.y, e2z = c.z - a.z;
+        const float nx = e1y * e2z - e1z * e2y;
+        const float ny = e1z * e2x - e1x * e2z;
+        const float nz = e1x * e2y - e1y * e2x;
+        const float len = std::sqrt(nx * nx + ny * ny + nz * nz);
+        if (len < 1e-5f) return false;
+        return std::fabs(ny) / len > 0.50f;
+    };
 
     int count = 0;
-    for (uint32_t t = 0; t < ntris; ++t) {
-        const TexturedVertex& v0 = verts[t * 3u + 0u];
-        const TexturedVertex& v1 = verts[t * 3u + 1u];
-        const TexturedVertex& v2 = verts[t * 3u + 2u];
-        const float avg_ny = (v0.ny + v1.ny + v2.ny) / 3.0f;
-        if (avg_ny > 0.50f) {
-            ++count;
+    for (int s = 0; s < model_.submesh_count(); ++s) {
+        const ModelSubmesh& sm = model_.submesh(s);
+        if (sm.flags & kSubmeshAlphaCutout) continue;
+        for (uint32_t v = 0; v + 2 < sm.vertex_count; v += 3) {
+            const TexturedVertex* t = verts + sm.vertex_offset + v;
+            if (is_floor_tri(t[0], t[1], t[2])) ++count;
         }
     }
     if (count <= 0) return;
@@ -90,22 +98,25 @@ void Room::build_floor_mesh() {
     if (!floor_tris_) return;
 
     int wi = 0;
-    for (uint32_t t = 0; t < ntris && wi < count; ++t) {
-        const TexturedVertex& v0 = verts[t * 3u + 0u];
-        const TexturedVertex& v1 = verts[t * 3u + 1u];
-        const TexturedVertex& v2 = verts[t * 3u + 2u];
-        const float avg_ny = (v0.ny + v1.ny + v2.ny) / 3.0f;
-        if (avg_ny <= 0.50f) continue;
+    for (int s = 0; s < model_.submesh_count() && wi < count; ++s) {
+        const ModelSubmesh& sm = model_.submesh(s);
+        if (sm.flags & kSubmeshAlphaCutout) continue;
+        for (uint32_t v = 0; v + 2 < sm.vertex_count && wi < count; v += 3) {
+            const TexturedVertex& v0 = verts[sm.vertex_offset + v + 0u];
+            const TexturedVertex& v1 = verts[sm.vertex_offset + v + 1u];
+            const TexturedVertex& v2 = verts[sm.vertex_offset + v + 2u];
+            if (!is_floor_tri(v0, v1, v2)) continue;
 
-        FloorTri ft{};
-        ft.ax = v0.x; ft.az = v0.z; ft.ay = v0.y;
-        ft.bx = v1.x; ft.bz = v1.z; ft.by = v1.y;
-        ft.cx = v2.x; ft.cz = v2.z; ft.cy = v2.y;
-        ft.min_x = (v0.x < v1.x) ? ((v0.x < v2.x) ? v0.x : v2.x) : ((v1.x < v2.x) ? v1.x : v2.x);
-        ft.max_x = (v0.x > v1.x) ? ((v0.x > v2.x) ? v0.x : v2.x) : ((v1.x > v2.x) ? v1.x : v2.x);
-        ft.min_z = (v0.z < v1.z) ? ((v0.z < v2.z) ? v0.z : v2.z) : ((v1.z < v2.z) ? v1.z : v2.z);
-        ft.max_z = (v0.z > v1.z) ? ((v0.z > v2.z) ? v0.z : v2.z) : ((v1.z > v2.z) ? v1.z : v2.z);
-        floor_tris_[wi++] = ft;
+            FloorTri ft{};
+            ft.ax = v0.x; ft.az = v0.z; ft.ay = v0.y;
+            ft.bx = v1.x; ft.bz = v1.z; ft.by = v1.y;
+            ft.cx = v2.x; ft.cz = v2.z; ft.cy = v2.y;
+            ft.min_x = (v0.x < v1.x) ? ((v0.x < v2.x) ? v0.x : v2.x) : ((v1.x < v2.x) ? v1.x : v2.x);
+            ft.max_x = (v0.x > v1.x) ? ((v0.x > v2.x) ? v0.x : v2.x) : ((v1.x > v2.x) ? v1.x : v2.x);
+            ft.min_z = (v0.z < v1.z) ? ((v0.z < v2.z) ? v0.z : v2.z) : ((v1.z < v2.z) ? v1.z : v2.z);
+            ft.max_z = (v0.z > v1.z) ? ((v0.z > v2.z) ? v0.z : v2.z) : ((v1.z > v2.z) ? v1.z : v2.z);
+            floor_tris_[wi++] = ft;
+        }
     }
     floor_tri_count_ = wi;
 }
@@ -272,7 +283,7 @@ void Room::build_wall_mesh() {
 void Room::resolve_walls(Vec3& pos, float radius) const {
     if (!walls_ || !grid_start_) return;
     const float r2 = radius * radius;
-    const float body_lo = pos.y + 0.45f;
+    const float body_lo = pos.y + 0.52f;
     const float body_hi = pos.y + 1.6f;
 
     for (int iter = 0; iter < 4; ++iter) {
