@@ -47,14 +47,79 @@ def default_music_source() -> str:
     )
 
 
-def render_xmb_snd0(ffmpeg_bin: str, atracdenc_bin: str, src: str, dst: str, duration_s: float = 28.0):
+def patch_psp_at3_riff_header(at3_path: str):
+    """
+    Corrige o header RIFF/WAVE 0x0270 gerado pelo atracdenc para passar 100% na validacao
+    do sceAtracSetDataAndGetID (libatrac3plus.prx) no XMB real do PSP-3001 (evita 0x80630008):
+      1) fact.total_samples = (num_frames - 4) * 1024 (desconta frames de delay/tail do encoder
+         para satisfazer estritamente: data_bytes > ((endSample + delay + 0x45) // 1024) * block_align);
+      2) Insere chunk 'smpl' (60 bytes, 1 loop infinito) com start=2048 e end=endSample - 1.
+    """
+    import struct as st
+
+    raw = open(at3_path, "rb").read()
+    if len(raw) < 76 or raw[:4] != b"RIFF" or raw[8:12] != b"WAVE":
+        raise SystemExit(f"Erro: {at3_path} nao e um RIFF/WAVE valido.")
+
+    pos = 12
+    fmt_payload = None
+    data_payload = None
+    while pos + 8 <= len(raw):
+        cid, csz = st.unpack_from("<4sI", raw, pos)
+        body = raw[pos + 8 : pos + 8 + csz]
+        if cid == b"fmt ":
+            fmt_payload = body
+        elif cid == b"data":
+            data_payload = body
+        pos += 8 + csz + (csz & 1)
+
+    if not fmt_payload or len(fmt_payload) != 32 or not data_payload:
+        raise SystemExit(f"Erro: chunks fmt(32)/data ausentes em {at3_path}.")
+
+    w_tag, n_ch, sr, avg_bps, block_align, bits, cb_size = st.unpack_from("<HHIIHHH", fmt_payload, 0)
+    if w_tag != 0x0270 or n_ch != 2 or sr != 44100 or cb_size != 14 or block_align not in (192, 384):
+        raise SystemExit(f"Erro: parametros ATRAC3 invalidos em {at3_path} (tag=0x{w_tag:04X}, ba={block_align}).")
+
+    num_frames = len(data_payload) // block_align
+    data_payload = data_payload[: num_frames * block_align]
+    if num_frames < 16:
+        raise SystemExit(f"Erro: {at3_path} curto demais ({num_frames} frames).")
+
+    encoder_delay = 1024
+    end_sample = (num_frames - 4) * 1024
+    # Verificacao matematica exata da guarda do firmware PSP (sceAtrac 0x80630008):
+    req_bytes = ((end_sample + encoder_delay + 0x45) // 1024) * block_align
+    assert len(data_payload) > req_bytes, "Falha na guarda de tamanho de frame do sceAtrac!"
+
+    fact_chunk = b"fact" + st.pack("<III", 8, end_sample, encoder_delay)
+
+    loop_start = 2048
+    loop_end = end_sample - 1
+    smpl_payload = st.pack(
+        "<9I6I",
+        0, 0, 22675, 60, 0, 0, 0, 1, 0,
+        0, 0, loop_start, loop_end, 0, 0,
+    )
+    assert len(smpl_payload) == 60
+    smpl_chunk = b"smpl" + st.pack("<I", 60) + smpl_payload
+
+    fmt_chunk = b"fmt " + st.pack("<I", len(fmt_payload)) + fmt_payload
+    data_chunk = b"data" + st.pack("<I", len(data_payload)) + data_payload
+    wave_body = b"WAVE" + fmt_chunk + fact_chunk + smpl_chunk + data_chunk
+    out_bytes = b"RIFF" + st.pack("<I", len(wave_body)) + wave_body
+
+    with open(at3_path, "wb") as wf:
+        wf.write(out_bytes)
+
+
+def render_xmb_snd0(ffmpeg_bin: str, atracdenc_bin: str, src: str, dst: str, duration_s: float = 25.0):
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     tmp_wav = dst + ".tmp.wav"
     cur_dur = duration_s
     try:
         while cur_dur >= 10.0:
-            fade_out_st = max(1.0, cur_dur - 1.8)
-            af = f"afade=t=in:st=0:d=0.4,afade=t=out:st={fade_out_st:.2f}:d=1.8"
+            fade_out_st = max(1.0, cur_dur - 1.6)
+            af = f"afade=t=in:st=0:d=0.35,afade=t=out:st={fade_out_st:.2f}:d=1.6"
             subprocess.run(
                 [
                     ffmpeg_bin, "-y", "-v", "error",
@@ -71,9 +136,10 @@ def render_xmb_snd0(ffmpeg_bin: str, atracdenc_bin: str, src: str, dst: str, dur
                 stderr=subprocess.DEVNULL,
                 check=True,
             )
+            patch_psp_at3_riff_header(dst)
             sz = os.path.getsize(dst)
             if sz < MAX_SND0_BYTES:
-                print(f"[XMB]   {os.path.basename(src)} -> {os.path.relpath(dst, ROOT)} (ATRAC3 WAV 44.1kHz stereo, {cur_dur:.1f}s, {sz / 1024.0:.2f} KB)")
+                print(f"[XMB]   {os.path.basename(src)} -> {os.path.relpath(dst, ROOT)} (ATRAC3 LP2 0x0270 + fact + smpl, {cur_dur:.1f}s, {sz / 1024.0:.2f} KB)")
                 return
             cur_dur -= 2.0
         raise SystemExit(f"Erro: nao foi possivel manter {dst} abaixo de 500 KB.")
@@ -141,7 +207,7 @@ def ensure_xmb_assets(icon_src: str = "", pic1_src: str = "", music_src: str = "
     if need_snd0:
         atracdenc_bin = find_atracdenc()
         src = music_src or custom_music or default_music_source()
-        render_xmb_snd0(ffmpeg_bin, atracdenc_bin, src, SND0_PATH, duration_s=28.0)
+        render_xmb_snd0(ffmpeg_bin, atracdenc_bin, src, SND0_PATH, duration_s=25.0)
     else:
         print(f"[XMB]   Mantendo SND0.AT3 existente: {os.path.relpath(SND0_PATH, ROOT)} ({os.path.getsize(SND0_PATH) / 1024.0:.2f} KB)")
 

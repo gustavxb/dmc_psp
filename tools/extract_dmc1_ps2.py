@@ -1101,8 +1101,44 @@ def eval_hermite_track(frames, keys, frame_f: float) -> float:
     return _wrap_pi(keys[-1][0])
 
 
+def _eval_linear_track(frames, keys, frame_f: float) -> float:
+    if not frames or not keys:
+        return 0.0
+    if frame_f <= frames[0] or len(frames) == 1:
+        return keys[0][0]
+    if frame_f >= frames[-1]:
+        return keys[-1][0]
+    for i in range(len(frames) - 1):
+        f0, f1 = frames[i], frames[i + 1]
+        if f0 <= frame_f <= f1:
+            dt = float(f1 - f0)
+            t = ((frame_f - f0) / dt) if dt > 0.0 else 0.0
+            return keys[i][0] * (1.0 - t) + keys[i + 1][0] * t
+    return keys[-1][0]
+
+
+def _solve_2bone_leg_ik(hip_pos, ankle_tgt, l1: float, l2: float):
+    """Resolve IK analitico de 2 ossos (coxa + canela) no espaco do personagem (+Z frente, -Y baixo)."""
+    dx = ankle_tgt[0] - hip_pos[0]
+    dy = ankle_tgt[1] - hip_pos[1]
+    dz = ankle_tgt[2] - hip_pos[2]
+    dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+    d = max(0.18, min(l1 + l2 - 0.004, dist))
+
+    cos_knee = max(-1.0, min(1.0, (l1 * l1 + l2 * l2 - d * d) / (2.0 * l1 * l2)))
+    rx_knee = math.pi - math.acos(cos_knee)  # >= 0: dobra o joelho para tras (-Z), apontando patela para +Z
+
+    down = max(0.08, -dy)
+    alpha_fwd = math.atan2(dz, down)
+    cos_beta = max(-1.0, min(1.0, (l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d)))
+    beta = math.acos(cos_beta)
+    rx_thigh = -(alpha_fwd + beta)
+    rz_thigh = max(-0.42, min(0.42, math.atan2(dx, down)))
+    return rx_thigh, rz_thigh, rx_knee
+
+
 def decode_ps2_anim_clip(pl: bytes, anim_idx: int, sample_step: int = 2):
-    """Decodifica um clipe real de pl00.pld[06] para frames de 28 ossos (cids 1-indexed: bone_id = cids[ci] - 1)."""
+    """Decodifica um clipe real de pl00.pld[06] para TODOS os 28 ossos (tronco/bracos + pelve/IK real das pernas)."""
     s6 = 0x042C20
     n_anim = struct.unpack_from("<I", pl, s6)[0]
     if anim_idx >= n_anim:
@@ -1119,57 +1155,115 @@ def decode_ps2_anim_clip(pl: bytes, anim_idx: int, sample_step: int = 2):
     ptr_base = (3 + n_ch + 3) & ~3
     ptrs = struct.unpack_from(f"<{n_ch}I", a, ptr_base)
 
-    parsed_bones = {}
-    for ci in range(n_ch):
-        bid_raw = cids[ci]
-        # 0xFF = translacao da raiz; bit 0x80 = canal especial/IK.
-        # Em PL00.PLD[06], os bone IDs sao 1-indexed (0x01=Root, 0x02=Waist .. 0x13=L Fingers B)!
-        if bid_raw == 0xFF or (bid_raw & 0x80):
-            continue
-        bone_id = bid_raw - 1
-        if bone_id < 1 or bone_id > 18:
-            continue
-
-        p = ptrs[ci]
+    def parse_3axes(p: int):
         if p == 0 or p + 12 > len(a):
-            continue
+            return None
         pos = p
         axes = []
-        ok = True
         for _ in range(3):
             if pos + 4 > len(a):
-                ok = False
-                break
+                return None
             nk = struct.unpack_from("<H", a, pos)[0]
             pos += 2
             if nk == 0 or nk > 400 or pos + nk * 2 > len(a):
-                ok = False
-                break
+                return None
             fr = struct.unpack_from(f"<{nk}H", a, pos)
             pos = (pos + nk * 2 + 3) & ~3
             if pos + nk * 12 > len(a):
-                ok = False
-                break
+                return None
             ks = [struct.unpack_from("<3f", a, pos + k * 12) for k in range(nk)]
             pos += nk * 12
             axes.append((fr, ks))
-        if ok:
-            parsed_bones[bone_id] = axes
+        return axes
+
+    raw_tracks = {}
+    parsed_bones = {}
+    for ci in range(n_ch):
+        bid_raw = cids[ci]
+        if bid_raw == 0xFF:
+            continue
+        axes = parse_3axes(ptrs[ci])
+        if not axes:
+            continue
+        raw_tracks[bid_raw] = axes
+        # Ossos superiores 1..18 (1-indexed em PL00.PLD[06]: 0x02=Waist .. 0x13=L Fingers B)
+        if not (bid_raw & 0x80):
+            bone_id = bid_raw - 1
+            if 1 <= bone_id <= 18:
+                parsed_bones[bone_id] = axes
 
     if not parsed_bones:
         return None
 
+    scale = 0.002
+    l1_leg, l2_leg = 0.4703, 0.4259
+
     out_frames = []
     f = 0
     while f < nframes:
+        ff = float(f)
         pose = [(0.0, 0.0, 0.0)] * 28
         for bid, axes in parsed_bones.items():
-            rx = eval_hermite_track(axes[0][0], axes[0][1], float(f))
-            ry = eval_hermite_track(axes[1][0], axes[1][1], float(f))
-            rz = eval_hermite_track(axes[2][0], axes[2][1], float(f))
+            rx = eval_hermite_track(axes[0][0], axes[0][1], ff)
+            ry = eval_hermite_track(axes[1][0], axes[1][1], ff)
+            rz = eval_hermite_track(axes[2][0], axes[2][1], ff)
             if (math.isfinite(rx) and math.isfinite(ry) and math.isfinite(rz) and
                     abs(rx) < 12.0 and abs(ry) < 12.0 and abs(rz) < 12.0):
                 pose[bid] = (rx, ry, rz)
+
+        # Pelve real (0x94 -> bone 19) + deslocamento vertical real da pelve (0x01) em pose[0][1]
+        root_x = root_z = 0.0
+        if 0x80 in raw_tracks:
+            ax80 = raw_tracks[0x80]
+            root_x = _eval_linear_track(ax80[0][0], ax80[0][1], ff) * scale
+            root_z = _eval_linear_track(ax80[2][0], ax80[2][1], ff) * scale
+
+        pelv_dy = 0.0
+        if 0x01 in raw_tracks:
+            ax01 = raw_tracks[0x01]
+            py_m = _eval_linear_track(ax01[1][0], ax01[1][1], ff) * scale
+            if 0.35 <= py_m <= 1.65:
+                pelv_dy = max(-0.32, min(0.28, py_m - 1.077))
+        pose[0] = (0.0, pelv_dy, 0.0)
+
+        if 0x94 in raw_tracks:
+            ax94 = raw_tracks[0x94]
+            px = max(-0.55, min(0.55, eval_hermite_track(ax94[0][0], ax94[0][1], ff)))
+            py = max(-0.65, min(0.65, eval_hermite_track(ax94[1][0], ax94[1][1], ff)))
+            pz = max(-0.45, min(0.45, eval_hermite_track(ax94[2][0], ax94[2][1], ff)))
+            pose[19] = (px, py, pz)
+
+        # IK analitico real das pernas Direita (0x17 -> bones 20,21,22,23) e Esquerda (0x1B -> bones 24,25,26,27)
+        if 0x17 in raw_tracks:
+            ax17 = raw_tracks[0x17]
+            ak_x = _eval_linear_track(ax17[0][0], ax17[0][1], ff) * scale - root_x - 0.025
+            ak_y = _eval_linear_track(ax17[1][0], ax17[1][1], ff) * scale + 0.115
+            ak_z = _eval_linear_track(ax17[2][0], ax17[2][1], ff) * scale - root_z
+            hip_r = (-0.1100, 1.0300 + pelv_dy, 0.0200)
+            rxt, rzt, rxk = _solve_2bone_leg_ik(hip_r, (ak_x, ak_y, ak_z), l1_leg, l2_leg)
+            pose[20] = (rxt - pose[19][0] * 0.6, 0.0, rzt - pose[19][2] * 0.5)
+            pose[21] = (rxk, 0.0, 0.0)
+            foot_rx = max(-0.65, min(0.65, -(pose[20][0] + rxk) * 0.65))
+            pose[22] = (foot_rx, 0.0, 0.0)
+            if 0x98 in raw_tracks:
+                ax98 = raw_tracks[0x98]
+                pose[23] = (max(-0.6, min(0.4, eval_hermite_track(ax98[0][0], ax98[0][1], ff))), 0.0, 0.0)
+
+        if 0x1B in raw_tracks:
+            ax1b = raw_tracks[0x1B]
+            ak_x = _eval_linear_track(ax1b[0][0], ax1b[0][1], ff) * scale - root_x + 0.025
+            ak_y = _eval_linear_track(ax1b[1][0], ax1b[1][1], ff) * scale + 0.115
+            ak_z = _eval_linear_track(ax1b[2][0], ax1b[2][1], ff) * scale - root_z
+            hip_l = (0.1100, 1.0300 + pelv_dy, 0.0200)
+            lxt, lzt, lxk = _solve_2bone_leg_ik(hip_l, (ak_x, ak_y, ak_z), l1_leg, l2_leg)
+            pose[24] = (lxt - pose[19][0] * 0.6, 0.0, lzt - pose[19][2] * 0.5)
+            pose[25] = (lxk, 0.0, 0.0)
+            foot_lx = max(-0.65, min(0.65, -(pose[24][0] + lxk) * 0.65))
+            pose[26] = (foot_lx, 0.0, 0.0)
+            if 0x1C in raw_tracks:
+                ax1c = raw_tracks[0x1C]
+                pose[27] = (max(-0.6, min(0.4, eval_hermite_track(ax1c[0][0], ax1c[0][1], ff))), 0.0, 0.0)
+
         out_frames.append(pose)
         f += sample_step
     return out_frames
@@ -1350,9 +1444,10 @@ def extract_dante_and_weapons(dmc_data: str, out_dir: str, preview_dir: str):
         sf.write(all_skin)
     print(f"[DANTE] pl00.pld (sec[0]+sec[2]) -> dante.dmcm + dante.obj ({tris * 3} verts, {tris} tris, {nsub} submeshes, Y=[{bmin[1]:.2f}..{bmax[1]:.2f}m])")
 
-    # Clipes reais verificados de PL00.PLD[06]:
-    # [0]=Idle(1), [1]=Walk(1), [2]=Run(3), [3..5]=Combos(131,193,203), [6]=Jump(67), [7]=Dodge(155)
-    clip_map = [1, 1, 3, 131, 193, 203, 67, 155]
+    # 14 clipes reais de corpo inteiro (28 ossos) de PL00.PLD[06]:
+    # [0]=Idle(1), [1]=Walk(1), [2]=Run(3), [3..5]=Combos(131,193,203), [6]=Jump(67), [7]=Dodge(155),
+    # [8]=HighTime(211), [9]=Stinger(137), [10]=HelmBreaker(195), [11]=Shoot(171), [12]=Hitstun(167), [13]=Death(161)
+    clip_map = [1, 1, 3, 131, 193, 203, 67, 155, 211, 137, 195, 171, 167, 161]
     baked_clips = []
     for cid in clip_map:
         frames = decode_ps2_anim_clip(pl, cid, sample_step=2)
