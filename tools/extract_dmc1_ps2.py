@@ -566,6 +566,61 @@ def extract_xag_bgm(xag_path: str, start_off: int, max_seconds: float, out_wav: 
     print(f"[BGM]   {os.path.basename(xag_path)}@0x{start_off:X} -> {out_wav} ({n/44100:.2f}s stereo 44.1kHz, {os.path.getsize(out_wav)//1024} KB)")
 
 
+def extract_xag_cutscene_audio(
+    xag_path: str,
+    start_off: int,
+    duration_s: float,
+    out_wav: str,
+    src_rate: int = 48000,
+    dst_rate: int = 44100,
+    preview_wav: str = None,
+):
+    """Decodifica faixa de cutscene de .XAG PS2 (VAG ADPCM estereo 0x4000) com resample PS2 -> PSP 44.1 kHz."""
+    block_sz = 0x4000
+    max_src_samples = int(duration_s * src_rate)
+    left, right = [], []
+    ls1 = ls2 = rs1 = rs2 = 0.0
+
+    with open(xag_path, "rb") as f:
+        f.seek(start_off)
+        while len(left) < max_src_samples:
+            blk_l = f.read(block_sz)
+            blk_r = f.read(block_sz)
+            if len(blk_l) < 16 or len(blk_r) < 16:
+                break
+            dl, ls1, ls2, lend = decode_vag_stream_blocks(blk_l, ls1, ls2)
+            dr, rs1, rs2, rend = decode_vag_stream_blocks(blk_r, rs1, rs2)
+            left.extend(dl)
+            right.extend(dr)
+            if lend or rend:
+                break
+
+    n = min(len(left), len(right), max_src_samples)
+    if n < 1024:
+        raise RuntimeError(f"Faixa XAG curta/invalida em {xag_path}+0x{start_off:X} ({n} samples)")
+    left, right = left[:n], right[:n]
+
+    # Adapta taxa de amostragem PS2 (ex: 48 kHz) -> PSP nativo (44.1 kHz)
+    if src_rate != dst_rate:
+        left = resample_linear(left, src_rate, dst_rate)
+        right = resample_linear(right, src_rate, dst_rate)
+
+    # Fade curto nas pontas (80 ms) para evitar estalo no canal de hardware do PSP
+    fade = min(int(0.08 * dst_rate), len(left) // 8)
+    for i in range(fade):
+        g = i / float(fade)
+        left[i] = int(round(left[i] * g))
+        right[i] = int(round(right[i] * g))
+        left[-1 - i] = int(round(left[-1 - i] * g))
+        right[-1 - i] = int(round(right[-1 - i] * g))
+
+    write_stereo_wav(out_wav, left, right, rate=dst_rate, target_peak=23000, preview_copy=preview_wav)
+    print(
+        f"[CS-AUD] {os.path.basename(xag_path)}@0x{start_off:X} ({src_rate}Hz -> {dst_rate}Hz) -> "
+        f"{out_wav} ({len(left) / float(dst_rate):.2f}s, {os.path.getsize(out_wav) // 1024} KB)"
+    )
+
+
 def extract_first_red_orb_card(dmc_data: str, out_dmct: str, preview_png: str = None):
     """Compoe tela classica do 1o Red Orb com 100% arte real da ISO: SH_IMG_U.ITM[0] + ITEM_BIG.ITM[2]."""
     def decode_itm_slot_rgba(itm_path: str, slot_idx: int):
@@ -1513,8 +1568,16 @@ def extract_dante_and_weapons(dmc_data: str, out_dir: str, preview_dir: str):
     extract_weapon("Pld/pw01.pws", 0x800, 0, 3, "gun", 128)
 
 
-def extract_marionette(dmc_data: str, out_dir: str, preview_dir: str):
-    p = ci_path(dmc_data, "Emd/em02.emd")
+def extract_emd_model(
+    dmc_data: str,
+    emd_rel: str,
+    out_dir: str,
+    out_stem: str,
+    tex_prefix: str,
+    preview_dir: str,
+    max_tex_dim: int = 128,
+):
+    p = ci_path(dmc_data, emd_rel)
     with open(p, "rb") as f:
         em = f.read()
     cnt = struct.unpack_from("<I", em, 0x800)[0]
@@ -1522,7 +1585,7 @@ def extract_marionette(dmc_data: str, out_dir: str, preview_dir: str):
     md_s = 0x800 + offs[0]
     md_e = 0x800 + next((x for x in offs[1:] if x > offs[0]), len(em) - 0x800)
     t32_s = 0x800 + offs[14]
-    etex = parse_t32_textures(em[t32_s:], out_dir, "mari", max_tex_dim=128, preview_dir=preview_dir)
+    etex = parse_t32_textures(em[t32_s:], out_dir, tex_prefix, max_tex_dim=max_tex_dim, preview_dir=preview_dir)
     md = em[md_s:md_e]
     np_ = md[0]
     scale = 0.002
@@ -1530,8 +1593,12 @@ def extract_marionette(dmc_data: str, out_dir: str, preview_dir: str):
     min_y = 1e9
     for i in range(np_):
         a, ptr, c, d = struct.unpack_from("<4I", md, 8 + i * 16)
+        if ptr == 0 or ptr + 24 > len(md):
+            continue
         vc, _ = struct.unpack_from("<HH", md, ptr)
         op = struct.unpack_from("<I", md, ptr + 4)[0]
+        if op + vc * 12 > len(md):
+            continue
         for k in range(vc):
             _, py, _ = struct.unpack_from("<3f", md, op + k * 12)
             if py * scale < min_y:
@@ -1541,8 +1608,12 @@ def extract_marionette(dmc_data: str, out_dir: str, preview_dir: str):
     buckets = {}
     for i in range(np_):
         a, ptr, c, d = struct.unpack_from("<4I", md, 8 + i * 16)
+        if ptr == 0 or ptr + 24 > len(md):
+            continue
         vc, tid = struct.unpack_from("<HH", md, ptr)
         op, on, ou, oc, os_ = struct.unpack_from("<5I", md, ptr + 4)
+        if vc < 3 or op + vc * 12 > len(md) or on + vc * 12 > len(md) or ou + vc * 4 > len(md) or os_ + vc * 2 > len(md):
+            continue
         ev = []
         for k in range(vc):
             px, py, pz = struct.unpack_from("<3f", md, op + k * 12)
@@ -1566,9 +1637,58 @@ def extract_marionette(dmc_data: str, out_dir: str, preview_dir: str):
                 tri, _ = ensure_cw_winding(ev[k - 2][:9], ev[k - 1][:9], ev[k][:9])
                 buckets[key].extend(tri)
 
-    tris, nsub, bmin, bmax, _ = write_dmcm_v2(os.path.join(out_dir, "marionette.dmcm"), buckets)
-    export_obj_mtl(os.path.join(preview_dir, "marionette.obj"), buckets, preview_dir)
-    print(f"[ENEMY] Emd/em02.emd -> marionette.dmcm + marionette.obj: {tris} tris, {nsub} submeshes, Y=[{bmin[1]:.2f}..{bmax[1]:.2f}m]")
+    tris, nsub, bmin, bmax, _ = write_dmcm_v2(os.path.join(out_dir, f"{out_stem}.dmcm"), buckets)
+    export_obj_mtl(os.path.join(preview_dir, f"{out_stem}.obj"), buckets, preview_dir)
+    vram_kb = sum(
+        (w * h // 2 if psm == 0x14 else w * h)
+        for (_, w, h, psm, _) in etex
+    ) / 1024.0
+    print(f"[EMD]   {emd_rel} -> {out_stem}.dmcm: {tris} tris, {nsub} submeshes, {len(etex)} tex ({vram_kb:.1f} KB VRAM), Y=[{bmin[1]:.2f}..{bmax[1]:.2f}m]")
+
+
+def extract_marionette(dmc_data: str, out_dir: str, preview_dir: str):
+    extract_emd_model(dmc_data, "Emd/em02.emd", out_dir, "marionette", "mari", preview_dir, max_tex_dim=128)
+
+
+OFFICE_CUTSCENE_ROOM = {
+    "idx": 99,
+    "fsd": "r002.fsd",
+    "include_c2000": True,
+    "dir": "rooms/r00d_office",
+    "room_id": "r00d_office",
+    "preview_dir": "room_r002_office",
+    "obj_name": "room_r002_office.obj",
+    "comment": "Escritorio do Dante (R002.FSD) - Cutscene In-Engine Dante vs Trish",
+    "spawn": "-5.20 0.00 0.00 1.57",
+    "bounds": "-12.50 -2.00 -5.20  3.00 4.00 5.40",
+    "doors": [],
+    "orbs": [],
+    "key_item": "",
+    "enemies": [],
+    "fog": "18 14 22  18.0 62.0",
+    "ambient": "135 120 112",
+    "light0": "-0.35 0.85 0.40  255 215 170",
+    "light1": "0.60 0.35 -0.70  115 155 240",
+}
+
+
+def extract_office_cutscene_assets(dmc_data: str, proj_assets: str, preview_root: str):
+    """Extrai os assets reais da cutscene in-engine do escritorio (R002.FSD + Trish EM24 + Moto EM40 + Audio 44.1kHz)."""
+    cs_dir = os.path.join(proj_assets, "cutscenes")
+    cs_prev = os.path.join(preview_root, "office_cutscene")
+    os.makedirs(cs_dir, exist_ok=True)
+    extract_fsd_room(dmc_data, OFFICE_CUTSCENE_ROOM, proj_assets, preview_root, max_tex_dim=128)
+    extract_emd_model(dmc_data, "Emd/em24.emd", cs_dir, "trish", "trish", os.path.join(cs_prev, "trish"), max_tex_dim=128)
+    extract_emd_model(dmc_data, "Emd/em40.emd", cs_dir, "trish_bike", "bike", os.path.join(cs_prev, "bike"), max_tex_dim=128)
+    extract_xag_cutscene_audio(
+        ci_path(dmc_data, "Ads/event.xag"),
+        start_off=0x000000,
+        duration_s=21.0,
+        out_wav=os.path.join(cs_dir, "trish_office_fight.wav"),
+        src_rate=48000,
+        dst_rate=44100,
+        preview_wav=os.path.join(cs_prev, "trish_office_fight.wav"),
+    )
 
 
 def extract_fsd_cameras(fsd_bytes: bytes) -> list:
@@ -1797,10 +1917,11 @@ def extract_fsd_room(dmc_data: str, spec: dict, proj_assets: str, preview_root: 
     n_parts = w0 & 0xFFFF
     scale = 0.002
 
+    include_c2000 = bool(spec.get("include_c2000", False))
     part_zs = []
     for i in range(n_parts):
         a, ptr, c, _ = struct.unpack_from("<4I", rm, 8 + i * 32)
-        if ptr == 0 or ptr + 32 >= len(rm) or (c & 0x002000):
+        if ptr == 0 or ptr + 32 >= len(rm) or ((not include_c2000) and (c & 0x002000)):
             continue
         h = struct.unpack_from("<6h", rm, 8 + i * 32 + 16)
         part_zs.append(((h[4] + h[5]) * 0.5) * scale)
@@ -1814,7 +1935,7 @@ def extract_fsd_room(dmc_data: str, spec: dict, proj_assets: str, preview_root: 
         if ptr == 0 or ptr + 32 >= len(rm):
             continue
         lo16 = a & 0xFFFF
-        if lo16 == 0 or (c & 0x002000):
+        if lo16 == 0 or ((not include_c2000) and (c & 0x002000)):
             continue
 
         hb = struct.unpack_from("<6h", rm, 8 + i * 32 + 16)
@@ -1951,17 +2072,25 @@ def extract_fsd_room(dmc_data: str, spec: dict, proj_assets: str, preview_root: 
 
 
 def main():
-    args = [a for a in sys.argv[1:] if a != "--only-dante"]
-    only_dante = "--only-dante" in sys.argv[1:]
-    dmc_data = args[0] if len(args) > 0 else "/home/gustavo_bispo/projetos/dmc_psp/iso_raw/DATA"
-    proj_assets = args[1] if len(args) > 1 else "/home/gustavo_bispo/projetos/dmc_psp/assets"
-    preview_root = args[2] if len(args) > 2 else "/home/gustavo_bispo/projetos/dmc_psp/extracted_preview"
+    flags = {a for a in sys.argv[1:] if a.startswith("--")}
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    only_dante = "--only-dante" in flags
+    only_office = "--only-office-cutscene" in flags
+    dmc_data = args[0] if len(args) > 0 else "./iso_raw/DATA"
+    proj_assets = args[1] if len(args) > 1 else "./assets"
+    preview_root = args[2] if len(args) > 2 else "./extracted_preview"
 
     dante_prev = os.path.join(preview_root, "dante")
     if only_dante:
         print(f"=== Extraindo APENAS Dante + Armas (PS2 PL00/PW06/PW01) de: {dmc_data} ===")
         extract_dante_and_weapons(dmc_data, os.path.join(proj_assets, "dante"), dante_prev)
         print(f"=== Extracao Dante concluida! Preview: {dante_prev} ===")
+        return
+
+    if only_office:
+        print(f"=== Extraindo Cutscene In-Engine Dante vs Trish (R002 + EM24 + EM40 + Audio 44.1kHz) de: {dmc_data} ===")
+        extract_office_cutscene_assets(dmc_data, proj_assets, preview_root)
+        print(f"=== Extracao da cutscene do escritorio concluida! Preview: {preview_root} ===")
         return
 
     # Remove diretorios obsoletos (incluindo o falso spawn antigo r000_entrance)
@@ -2003,6 +2132,7 @@ def main():
 
     for spec in MISSION1_ROOMS:
         extract_fsd_room(dmc_data, spec, proj_assets, preview_root, max_tex_dim=128)
+    extract_office_cutscene_assets(dmc_data, proj_assets, preview_root)
     print(f"=== Extracao real concluida! Prova visual em: {preview_root} ===")
 
 

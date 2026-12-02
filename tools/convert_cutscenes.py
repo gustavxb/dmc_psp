@@ -26,10 +26,15 @@ import struct
 import subprocess
 import sys
 
-# Mapeamento padrao dos videos da ISO USA do DMC1 (SLUS-20216) -> nomes em assets/cutscenes/
+# Mapeamento padrao dos videos iniciais da ISO USA do DMC1 (SLUS-20216) -> nomes em assets/cutscenes/
+# Cada tupla: (arquivo_pss, nome_saida, start, duration)
 PS2_CUTSCENE_MAP = [
-    ("s01_1.pss",   "sparda_prologue"),
-    ("s0101_3.pss", "mallet_arrival"),
+    ("title.pss",   "title_intro",     "",      ""),
+    ("s01_1.pss",   "sparda_prologue", "0",     "37.95"),
+    ("s01_1.pss",   "trish_office",    "37.95", ""),
+    ("s0101_3.pss", "mallet_arrival",  "",      ""),
+    ("demo0.pss",   "demo_attract_0",  "",      ""),
+    ("demo1u.pss",  "demo_attract_1",  "",      ""),
 ]
 
 
@@ -199,7 +204,7 @@ def convert_cutscene(
     quality: int = 6,
     start: str = "",
     duration: str = "",
-    preview_audio_dir: str = "/home/gustavo_bispo/projetos/dmc_psp/extracted_preview/cutscenes_audio",
+    preview_audio_dir: str = "./extracted_preview/cutscenes_audio",
 ) -> tuple[dict, str]:
     os.makedirs(out_dir, exist_ok=True)
     tmp_mjpeg = os.path.join(out_dir, f".{name}.tmp.mjpeg")
@@ -283,7 +288,7 @@ def main() -> int:
     p.add_argument("input", nargs="?", default="", help="Arquivo de video de entrada (.pss, .mp4, .mkv, .avi)")
     p.add_argument("--name", default="", help="Nome base de saida em assets/cutscenes/ (ex: sparda_prologue)")
     p.add_argument("--out-dir", default="assets/cutscenes", help="Pasta de destino (padrao: assets/cutscenes)")
-    p.add_argument("--preview-audio-dir", default="/home/gustavo_bispo/projetos/dmc_psp/extracted_preview/cutscenes_audio",
+    p.add_argument("--preview-audio-dir", default="./extracted_preview/cutscenes_audio",
                    help="Copia .wav de conferencia para PC")
     p.add_argument("--from-ps2-dir", default="", help="Pasta data/movie da ISO do DMC1 para conversao automatica")
     p.add_argument("--fps", default="30/1", help="Taxa de quadros alvo (padrao: 30/1 = 30.00 fps nativo do PS2 PSS)")
@@ -297,12 +302,15 @@ def main() -> int:
     if args.from_ps2_dir:
         converted = 0
         done_names = set()
-        for src_name, dst_name in PS2_CUTSCENE_MAP:
+        for src_name, dst_name, seg_start, seg_dur in PS2_CUTSCENE_MAP:
             if dst_name in done_names:
                 continue
             src_path = os.path.join(args.from_ps2_dir, src_name)
+            if not os.path.exists(src_path):
+                src_path = os.path.join(args.from_ps2_dir, src_name.upper())
             if os.path.exists(src_path):
                 convert_cutscene(ffmpeg_bin, src_path, args.out_dir, dst_name, args.fps, args.quality,
+                                 start=seg_start, duration=seg_dur,
                                  preview_audio_dir=args.preview_audio_dir)
                 done_names.add(dst_name)
                 converted += 1

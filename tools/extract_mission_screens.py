@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from extract_dmc1_ps2 import (ci_path, write_png_rgba, unswizzle_ps2_clut256,
                               swizzle_psp_16x8, save_dmct_clut8)
 
-ROOT = "/home/gustavo_bispo/projetos/dmc_psp"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def parse_tim2_all(d: bytes):
@@ -66,18 +66,20 @@ def indices_and_clut(t):
 
 
 def main():
-    src = ci_path(os.path.join(ROOT, "iso_raw/DATA"), "STATUS_U/MI_IMG_U.ITM")
+    dmc_data = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "iso_raw/DATA")
+    out_dir = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "assets/ui")
+    prev = sys.argv[3] if len(sys.argv) > 3 else os.path.join(ROOT, "extracted_preview/mission_screens")
+    src = ci_path(dmc_data, "STATUS_U/MI_IMG_U.ITM")
     d = open(src, "rb").read()
     tims = parse_tim2_all(d)
-    prev = os.path.join(ROOT, "extracted_preview/mission_screens")
     os.makedirs(prev, exist_ok=True)
+    os.makedirs(out_dir, exist_ok=True)
     print(f"{src}: {len(tims)} TIM2")
     for i, t in enumerate(tims):
         rgba = decode(t)
         write_png_rgba(os.path.join(prev, f"MI_IMG_U_{i:03d}.png"), t["w"], t["h"], rgba)
         print(f"  [{i:03d}] off=0x{t['off']:x} {t['w']}x{t['h']} img_t={t['img_t']}")
     # DMCT T8 512x512 (512x448 original no topo, SEM esticar; UV limitada a 448 linhas)
-    out_dir = os.path.join(ROOT, "assets/ui")
     for m, ti in enumerate(MISSION_TIM_INDEX, start=1):
         t = tims[ti]
         assert t["img_t"] == 5 and t["w"] == 512 and t["h"] == 448, f"TIM2 {ti} inesperado"

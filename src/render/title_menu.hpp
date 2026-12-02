@@ -27,6 +27,8 @@ enum class AppScreen : uint8_t {
 
 enum class MenuCommand : uint8_t {
     None = 0,
+    PlayTitleIntro,       // toca TITLE.PSS apos splash Capcom
+    PlayAttractDemo,      // toca DEMO0/DEMO1U apos ociosidade na tela titulo
     StartMission,
     MissionCardDone,      // card real da missao encerrou (fade-out concluido)
     MissionClearDone,     // tela de conclusao confirmada com X/O
@@ -107,6 +109,7 @@ private:
     int mission_id_ = 1;
     bool card_leaving_ = false;
     float card_leave_t_ = 0.0f;
+    bool intro_played_ = false;
     MissionResults last_results_{};
 };
 

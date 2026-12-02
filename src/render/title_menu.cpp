@@ -36,6 +36,7 @@ void TitleMenu::init() {
     cursor_ = 0;
     state_timer_ = 0.0f;
     flash_ = 0.0f;
+    intro_played_ = false;
 }
 
 void TitleMenu::load_ui_assets(GuRenderer& renderer) {
@@ -117,6 +118,10 @@ MenuCommand TitleMenu::update(float dt, const InputState& input, AudioEngine& au
     switch (screen_) {
         case AppScreen::CapcomSplash:
             if (!capcom_bg_.is_valid() || state_timer_ >= 1.8f || (state_timer_ >= 0.25f && confirm)) {
+                if (!intro_played_) {
+                    intro_played_ = true;
+                    return MenuCommand::PlayTitleIntro;
+                }
                 open_title();
             }
             break;
@@ -128,6 +133,9 @@ MenuCommand TitleMenu::update(float dt, const InputState& input, AudioEngine& au
                 screen_ = AppScreen::TitleMenu;
                 cursor_ = 0;
                 state_timer_ = 0.0f;
+            } else if (state_timer_ >= 18.0f) {
+                state_timer_ = 0.0f;
+                return MenuCommand::PlayAttractDemo;
             }
             break;
 

@@ -38,6 +38,9 @@ SceUID open_asset_ro(const char* rel_path) {
 
 const char* slug_for_cutscene(CutsceneId id) {
     switch (id) {
+        case CutsceneId::TitleIntro:     return "title_intro";
+        case CutsceneId::DemoAttract0:   return "demo_attract_0";
+        case CutsceneId::DemoAttract1:   return "demo_attract_1";
         case CutsceneId::SpardaPrologue: return "sparda_prologue";
         case CutsceneId::TrishOffice:    return "trish_office";
         case CutsceneId::MalletArrival:  return "mallet_arrival";
@@ -106,6 +109,14 @@ void CutsceneManager::release() {
         tex_5650_ = nullptr;
     }
 
+    trish_model_.release();
+    bike_model_.release();
+    if (prop_vram_marked_ && prop_renderer_) {
+        prop_renderer_->restore_vram_texture_pool(prop_vram_mark_);
+    }
+    prop_renderer_ = nullptr;
+    prop_vram_marked_ = false;
+
     fmv_hdr_ = {};
     decoded_frame_ = -1;
     started_fmv_audio_ = false;
@@ -117,8 +128,15 @@ void CutsceneManager::release() {
     skip_fade_ = 0.0f;
     cam_key_count_ = 0;
     actor_key_count_ = 0;
+    trish_key_count_ = 0;
+    bike_key_count_ = 0;
     subtitle_count_ = 0;
     audio_cue_count_ = 0;
+    flash_count_ = 0;
+    trish_visible_ = false;
+    bike_visible_ = false;
+    lightning_active_ = false;
+    active_flash_color_ = 0;
     active_subtitle_ = -1;
 }
 
@@ -314,7 +332,36 @@ bool CutsceneManager::decode_fmv_frame(uint32_t frame_idx) {
     return true;
 }
 
-void CutsceneManager::start_in_engine(CutsceneId id) {
+static void sample_prop_keys(const CutscenePropKey* keys, int count, float t_now,
+                             Vec3& out_pos, Vec3& out_rot, bool& out_vis) {
+    if (count <= 0) {
+        out_vis = false;
+        return;
+    }
+    int k = 0;
+    while (k + 1 < count && t_now >= keys[k + 1].time) {
+        ++k;
+    }
+    out_vis = keys[k].visible;
+    out_pos = keys[k].pos;
+    out_rot = keys[k].rot;
+    if (k + 1 < count && keys[k].visible && keys[k + 1].visible) {
+        const float span = keys[k + 1].time - keys[k].time;
+        const float u = (span > 1e-4f) ? clampf((t_now - keys[k].time) / span, 0.0f, 1.0f) : 0.0f;
+        out_pos = {
+            lerpf(keys[k].pos.x, keys[k + 1].pos.x, u),
+            lerpf(keys[k].pos.y, keys[k + 1].pos.y, u),
+            lerpf(keys[k].pos.z, keys[k + 1].pos.z, u)
+        };
+        out_rot = {
+            lerpf(keys[k].rot.x, keys[k + 1].rot.x, u),
+            lerpf(keys[k].rot.y, keys[k + 1].rot.y, u),
+            lerpf(keys[k].rot.z, keys[k + 1].rot.z, u)
+        };
+    }
+}
+
+void CutsceneManager::start_in_engine(CutsceneId id, GuRenderer* renderer) {
     mode_ = Mode::InEngine;
     elapsed_ = 0.0f;
     fade_alpha_ = 1.0f;
@@ -322,9 +369,110 @@ void CutsceneManager::start_in_engine(CutsceneId id) {
     skip_fade_ = 0.0f;
     active_subtitle_ = -1;
     subtitle_count_ = 0;
+    trish_key_count_ = 0;
+    bike_key_count_ = 0;
+    flash_count_ = 0;
+    trish_visible_ = false;
+    bike_visible_ = false;
+    lightning_active_ = false;
+    active_flash_color_ = 0;
     for (int i = 0; i < kMaxAudioCues; ++i) cue_fired_[i] = false;
 
-    if (id == CutsceneId::MarionetteAwaken) {
+    if (id == CutsceneId::TrishOfficeFight) {
+        // Cena In-Engine no Escritorio do Dante (R00D.FSD): invasao de moto da Trish + tiroteio + raios
+        if (renderer) {
+            prop_renderer_ = renderer;
+            prop_vram_mark_ = renderer->mark_vram_texture_pool();
+            prop_vram_marked_ = true;
+            trish_model_.load_from_file("assets/cutscenes/trish.dmcm", *renderer);
+            bike_model_.load_from_file("assets/cutscenes/trish_bike.dmcm", *renderer);
+        }
+
+        // Tenta tocar a faixa de audio real da cutscene adaptada para 44.1 kHz (RAM)
+        started_fmv_audio_ = fmv_audio_.start("assets/cutscenes/trish_office_fight.wav");
+
+        constexpr float kFloorY = 0.00f;
+        duration_ = 19.5f;
+
+        // 1) Cameras cinematograficas no interior real de R002.FSD (X=[-12.4..1.8], Y=[0.0..3.6], Z=[-5.0..5.0])
+        cam_key_count_ = 10;
+        // Shot 1: Dante tranquilo no escritorio antes da invasao
+        cam_keys_[0] = {0.0f,  {-7.80f, kFloorY + 1.55f, 2.80f}, {-4.80f, kFloorY + 1.25f, 0.00f}, 46.0f, true};
+        cam_keys_[1] = {2.8f,  {-7.10f, kFloorY + 1.45f, 2.40f}, {-4.20f, kFloorY + 1.20f, 0.00f}, 44.0f, false};
+        // Shot 2: Trish atravessa o escritorio com a moto em alta velocidade
+        cam_keys_[2] = {3.0f,  {-3.80f, kFloorY + 1.15f, 3.10f}, {-0.50f, kFloorY + 0.90f, 0.00f}, 54.0f, true};
+        cam_keys_[3] = {6.2f,  {-6.60f, kFloorY + 1.35f, 2.90f}, {-3.40f, kFloorY + 1.00f, 0.00f}, 50.0f, false};
+        // Shot 3: Dante salta e dispara Ebony & Ivory contra a moto no ar
+        cam_keys_[4] = {6.5f,  {-8.30f, kFloorY + 1.75f, 1.80f}, {-3.70f, kFloorY + 1.35f, 0.00f}, 48.0f, true};
+        cam_keys_[5] = {10.2f, {-7.40f, kFloorY + 1.90f, -1.60f}, {-3.60f, kFloorY + 1.30f, 0.00f}, 46.0f, false};
+        // Shot 4: Trish dispara raios e avanca contra Dante (Force Edge vs Trish)
+        cam_keys_[6] = {10.5f, {-1.40f, kFloorY + 1.50f, 2.50f}, {-4.90f, kFloorY + 1.25f, 0.00f}, 44.0f, true};
+        cam_keys_[7] = {14.6f, {-2.80f, kFloorY + 1.45f, 2.90f}, {-4.60f, kFloorY + 1.25f, 0.00f}, 42.0f, false};
+        // Shot 5: Encarada final / contrato para a Ilha Mallet
+        cam_keys_[8] = {15.0f, {-4.80f, kFloorY + 1.50f, 2.65f}, {-4.10f, kFloorY + 1.30f, 0.00f}, 40.0f, true};
+        cam_keys_[9] = {19.5f, {-4.00f, kFloorY + 1.55f, 2.30f}, {-3.85f, kFloorY + 1.35f, 0.00f}, 38.0f, false};
+
+        // 2) Coreografia do Dante (PL00.PLD)
+        actor_key_count_ = 9;
+        actor_keys_[0] = {0.0f,  {-5.20f, kFloorY, 0.00f},  1.57f, DanteState::Idle};
+        actor_keys_[1] = {3.0f,  {-5.20f, kFloorY, 0.00f},  1.57f, DanteState::Idle};
+        actor_keys_[2] = {4.6f,  {-6.30f, kFloorY, 0.45f},  1.45f, DanteState::Dodge};
+        actor_keys_[3] = {6.5f,  {-6.45f, kFloorY + 0.95f, 0.35f}, 1.57f, DanteState::AirShoot};
+        actor_keys_[4] = {9.4f,  {-6.40f, kFloorY, 0.10f},  1.57f, DanteState::Shoot};
+        actor_keys_[5] = {10.8f, {-5.60f, kFloorY, 0.00f},  1.57f, DanteState::Stinger};
+        actor_keys_[6] = {12.4f, {-5.10f, kFloorY, 0.00f},  1.57f, DanteState::SwordCombo2};
+        actor_keys_[7] = {14.2f, {-5.50f, kFloorY, 0.00f},  1.57f, DanteState::Shoot};
+        actor_keys_[8] = {19.5f, {-5.50f, kFloorY, 0.00f},  1.57f, DanteState::Idle};
+
+        // 3) Coreografia da Trish (EM24.EMD)
+        trish_key_count_ = 8;
+        trish_keys_[0] = {0.0f,  {1.20f,  kFloorY, 0.00f}, {0.0f, -1.57f, 0.0f}, false};
+        trish_keys_[1] = {3.0f,  {0.80f,  kFloorY + 0.35f, 0.00f}, {0.0f, -1.57f, 0.0f}, true};
+        trish_keys_[2] = {5.8f,  {-2.60f, kFloorY + 0.35f, 0.00f}, {0.0f, -1.57f, 0.0f}, true};
+        trish_keys_[3] = {6.6f,  {-2.30f, kFloorY + 1.10f, -0.30f}, {0.0f, -1.57f, 0.0f}, true};
+        trish_keys_[4] = {8.2f,  {-2.50f, kFloorY, -0.05f}, {0.0f, -1.57f, 0.0f}, true};
+        trish_keys_[5] = {11.0f, {-3.75f, kFloorY, 0.00f}, {0.0f, -1.57f, 0.0f}, true};
+        trish_keys_[6] = {13.6f, {-3.10f, kFloorY, 0.00f}, {0.0f, -1.57f, 0.0f}, true};
+        trish_keys_[7] = {19.5f, {-3.10f, kFloorY, 0.00f}, {0.0f, -1.57f, 0.0f}, true};
+
+        // 4) Coreografia da Moto da Trish (EM40.EMD)
+        bike_key_count_ = 6;
+        bike_keys_[0] = {0.0f,  {1.20f,  kFloorY, 0.00f}, {0.0f, -1.57f, 0.0f}, false};
+        bike_keys_[1] = {3.0f,  {0.80f,  kFloorY, 0.00f}, {0.0f, -1.57f, 0.0f}, true};
+        bike_keys_[2] = {5.8f,  {-2.80f, kFloorY, 0.00f}, {0.0f, -1.57f, 0.18f}, true};
+        bike_keys_[3] = {7.2f,  {-4.40f, kFloorY + 1.35f, 0.05f}, {0.35f, -1.10f, 0.55f}, true};
+        bike_keys_[4] = {9.2f,  {-1.60f, kFloorY + 0.15f, -1.25f}, {0.0f, -0.45f, 1.25f}, true};
+        bike_keys_[5] = {19.5f, {-1.60f, kFloorY + 0.15f, -1.25f}, {0.0f, -0.45f, 1.25f}, true};
+
+        // 5) SFX sincronizados (tocam sempre para reforcar impacto ou como fallback sem WAV)
+        audio_cue_count_ = 10;
+        audio_cues_[0] = {3.15f,  AudioClip::HitImpact};     // Impacto da porta/moto
+        audio_cues_[1] = {6.65f,  AudioClip::Gunshot};       // Ebony & Ivory
+        audio_cues_[2] = {7.05f,  AudioClip::Gunshot};
+        audio_cues_[3] = {7.45f,  AudioClip::Gunshot};
+        audio_cues_[4] = {7.85f,  AudioClip::Gunshot};
+        audio_cues_[5] = {8.40f,  AudioClip::HitImpact};     // Explosao/queda da moto
+        audio_cues_[6] = {10.65f, AudioClip::DevilTrigger};  // Raios da Trish
+        audio_cues_[7] = {11.35f, AudioClip::SwordSlash};    // Force Edge
+        audio_cues_[8] = {12.50f, AudioClip::SwordSlash};
+        audio_cues_[9] = {14.25f, AudioClip::Gunshot};
+
+        // 6) Flashes de tiro e raios da Trish
+        flash_count_ = 6;
+        flashes_[0] = {6.65f,  0.09f, rgba8(255, 235, 175, 130)};
+        flashes_[1] = {7.45f,  0.09f, rgba8(255, 235, 175, 130)};
+        flashes_[2] = {8.38f,  0.22f, rgba8(255, 180, 95,  175)};
+        flashes_[3] = {10.65f, 0.28f, rgba8(120, 210, 255, 195)};
+        flashes_[4] = {11.05f, 0.18f, rgba8(140, 225, 255, 150)};
+        flashes_[5] = {14.25f, 0.10f, rgba8(255, 235, 175, 120)};
+
+        // 7) Legendas curtas do confronto no escritorio
+        subtitle_count_ = 4;
+        subtitles_[0] = {0.8f,  3.0f,  "DANTE", "Sorry, we're not open for business yet."};
+        subtitles_[1] = {8.6f,  10.8f, "DANTE", "A little too flashy for a customer!"};
+        subtitles_[2] = {14.6f, 17.0f, "TRISH", "Mundus is about to return on Mallet Island."};
+        subtitles_[3] = {17.1f, 19.2f, "DANTE", "Looks like it's time to go to work."};
+    } else if (id == CutsceneId::MarionetteAwaken) {
         // Panoramica real em R11C sobre a Rusty Key e as Marionettes despertando (sem legendas inventadas)
         duration_ = 3.2f;
         cam_key_count_ = 3;
@@ -349,15 +497,17 @@ void CutsceneManager::start_in_engine(CutsceneId id) {
         cam_target_ = cam_keys_[0].target;
         cam_fov_ = cam_keys_[0].fov_deg;
     }
+    sample_prop_keys(trish_keys_, trish_key_count_, 0.0f, trish_pos_, trish_rot_, trish_visible_);
+    sample_prop_keys(bike_keys_, bike_key_count_, 0.0f, bike_pos_, bike_rot_, bike_visible_);
 }
 
-bool CutsceneManager::start(CutsceneId id, AudioEngine& audio) {
+bool CutsceneManager::start(CutsceneId id, AudioEngine& audio, GuRenderer* renderer) {
     stop(audio);
     if (id == CutsceneId::None) return false;
 
     active_id_ = id;
-    if (id == CutsceneId::MarionetteAwaken) {
-        start_in_engine(id);
+    if (id == CutsceneId::MarionetteAwaken || id == CutsceneId::TrishOfficeFight) {
+        start_in_engine(id, renderer);
         return true;
     }
     const char* slug = slug_for_cutscene(id);
@@ -400,7 +550,7 @@ bool CutsceneManager::update(float dt, const InputState& input, Dante& dante, Au
     if (skipping_) {
         skip_fade_ += dt / 0.28f;
         fade_alpha_ = clampf(skip_fade_, 0.0f, 1.0f);
-        if (mode_ == Mode::Fmv && fmv_audio_.is_active()) {
+        if (fmv_audio_.is_active()) {
             fmv_audio_.set_volume(1.0f - fade_alpha_);
         }
         if (skip_fade_ >= 1.0f) {
@@ -483,6 +633,24 @@ bool CutsceneManager::update(float dt, const InputState& input, Dante& dante, Au
         dante.set_cutscene_pose(pos, yaw, actor_keys_[a].anim_state, dt);
     }
 
+    sample_prop_keys(trish_keys_, trish_key_count_, elapsed_, trish_pos_, trish_rot_, trish_visible_);
+    sample_prop_keys(bike_keys_, bike_key_count_, elapsed_, bike_pos_, bike_rot_, bike_visible_);
+    lightning_active_ = (active_id_ == CutsceneId::TrishOfficeFight && elapsed_ >= 10.55f && elapsed_ <= 11.45f);
+
+    active_flash_color_ = 0;
+    for (int i = 0; i < flash_count_; ++i) {
+        const CutsceneFlashEvent& fe = flashes_[i];
+        if (elapsed_ >= fe.start_time && elapsed_ <= fe.start_time + fe.duration) {
+            const float u = 1.0f - clampf((elapsed_ - fe.start_time) / fe.duration, 0.0f, 1.0f);
+            const uint8_t r_c = static_cast<uint8_t>(fe.color & 0xFFu);
+            const uint8_t g_c = static_cast<uint8_t>((fe.color >> 8) & 0xFFu);
+            const uint8_t b_c = static_cast<uint8_t>((fe.color >> 16) & 0xFFu);
+            const uint8_t a_c = static_cast<uint8_t>(static_cast<float>((fe.color >> 24) & 0xFFu) * u);
+            active_flash_color_ = rgba8(r_c, g_c, b_c, a_c);
+            break;
+        }
+    }
+
     for (int i = 0; i < audio_cue_count_; ++i) {
         if (!cue_fired_[i] && elapsed_ >= audio_cues_[i].time) {
             cue_fired_[i] = true;
@@ -529,10 +697,38 @@ void CutsceneManager::render(GuRenderer& r,
     r.set_projection(cam_fov_, 0.25f, 60.0f);
     r.set_view(cam_eye_, cam_target_, {0.0f, 1.0f, 0.0f});
     room.render(r, elapsed_time, false);
-    enemies.render(r, -1);
+    if (active_id_ != CutsceneId::TrishOfficeFight) {
+        enemies.render(r, -1);
+    }
     dante.render(r);
 
+    if (trish_visible_ && trish_model_.is_loaded()) {
+        r.draw_model(trish_model_, trish_pos_, trish_rot_);
+    }
+    if (bike_visible_ && bike_model_.is_loaded()) {
+        r.draw_model(bike_model_, bike_pos_, bike_rot_);
+    }
+
+    // Raios eletricos 3D da Trish em R00D.FSD
+    if (lightning_active_) {
+        const float jitter = std::sin(elapsed_time * 75.0f) * 0.22f;
+        const Vec3 p0 = {trish_pos_.x - 0.15f, trish_pos_.y + 1.25f, trish_pos_.z};
+        const Vec3 p1 = {lerpf(trish_pos_.x, dante.position().x, 0.35f), trish_pos_.y + 1.45f + jitter, trish_pos_.z - jitter};
+        const Vec3 p2 = {lerpf(trish_pos_.x, dante.position().x, 0.70f), trish_pos_.y + 1.05f - jitter, trish_pos_.z + jitter};
+        const Vec3 p3 = {dante.position().x, dante.position().y + 1.15f, dante.position().z};
+        const uint32_t c_bolt = rgba8(140, 225, 255, 255);
+        const LineVertex bolt[6] = {
+            {c_bolt, p0.x, p0.y, p0.z}, {c_bolt, p1.x, p1.y, p1.z},
+            {c_bolt, p1.x, p1.y, p1.z}, {c_bolt, p2.x, p2.y, p2.z},
+            {c_bolt, p2.x, p2.y, p2.z}, {c_bolt, p3.x, p3.y, p3.z},
+        };
+        r.draw_lines_3d(bolt, 6);
+    }
+
     r.begin_2d();
+    if (active_flash_color_ != 0) {
+        r.draw_rect_2d(0.0f, 0.0f, 480.0f, 272.0f, active_flash_color_);
+    }
     r.draw_rect_2d(0.0f, 0.0f, 480.0f, 26.0f, rgba8(0, 0, 0, 255));
     r.draw_rect_2d(0.0f, 246.0f, 480.0f, 26.0f, rgba8(0, 0, 0, 255));
 

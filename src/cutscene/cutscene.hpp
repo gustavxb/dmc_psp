@@ -1,11 +1,13 @@
 #pragma once
 
 #include <cstdint>
+#include "assets/model.hpp"
 #include "audio/audio.hpp"
 #include "audio/cutscene_audio.hpp"
 #include "core/input.hpp"
 #include "core/types.hpp"
 #include "player/dante.hpp"
+#include "render/gu_renderer.hpp"
 
 namespace dmc {
 
@@ -36,8 +38,12 @@ static_assert(sizeof(DmvFrameEntry) == 8, "DmvFrameEntry must be 8 bytes");
 
 enum class CutsceneId : uint8_t {
     None = 0,
-    SpardaPrologue,     // FMV 1: S01_1.PSS 0..39s (sparda_prologue.dmv + .wav)
-    TrishOffice,        // FMV 2: S01_1.PSS 39..63.9s (trish_office.dmv + .wav)
+    TitleIntro,         // FMV 0: TITLE.PSS (title_intro.dmv + .wav, logo/abertura antes da tela titulo)
+    DemoAttract0,       // FMV Attract 0: DEMO0.PSS (demo_attract_0.dmv + .wav)
+    DemoAttract1,       // FMV Attract 1: DEMO1U.PSS (demo_attract_1.dmv + .wav)
+    SpardaPrologue,     // FMV 1: S01_1.PSS 0..37.95s (sparda_prologue.dmv + .wav)
+    TrishOffice,        // FMV 2: S01_1.PSS 37.95..63.9s (trish_office.dmv + .wav)
+    TrishOfficeFight,   // In-Engine: R002.FSD (Dante vs Trish no escritorio + moto + raios)
     MalletArrival,      // FMV 3: S0101_3.PSS (mallet_arrival.dmv + .wav)
     MarionetteAwaken    // Panoramica in-engine real em R11C ao despertar as Marionettes (sem dialogo falso)
 };
@@ -69,6 +75,19 @@ struct CutsceneAudioCue {
     AudioClip clip = AudioClip::SwordSlash;
 };
 
+struct CutscenePropKey {
+    float time = 0.0f;
+    Vec3 pos{};
+    Vec3 rot{};
+    bool visible = true;
+};
+
+struct CutsceneFlashEvent {
+    float start_time = 0.0f;
+    float duration = 0.12f;
+    uint32_t color = 0xFFFFFFFF;
+};
+
 class CutsceneManager {
 public:
     CutsceneManager() = default;
@@ -77,8 +96,8 @@ public:
     CutsceneManager(const CutsceneManager&) = delete;
     CutsceneManager& operator=(const CutsceneManager&) = delete;
 
-    // Tenta iniciar FMV real (assets/cutscenes/<slug>.dmv + .ogg); caso ausente, cai no fallback in-engine
-    bool start(CutsceneId id, AudioEngine& audio);
+    // Tenta iniciar FMV real (assets/cutscenes/<slug>.dmv + .wav) ou cutscene in-engine (R00D/R11C)
+    bool start(CutsceneId id, AudioEngine& audio, GuRenderer* renderer = nullptr);
     void stop(AudioEngine& audio);
     void release();
 
@@ -103,7 +122,7 @@ private:
     };
 
     bool try_start_fmv(const char* slug, AudioEngine& audio);
-    void start_in_engine(CutsceneId id);
+    void start_in_engine(CutsceneId id, GuRenderer* renderer);
     bool decode_fmv_frame(uint32_t frame_idx);
     void shutdown_hw_jpeg();
 
@@ -134,20 +153,44 @@ private:
     float inv_tick_res_ = 1.0f / 1000000.0f;
 
     // Estado timeline in-engine
-    static constexpr int kMaxCamKeys = 8;
-    static constexpr int kMaxActorKeys = 8;
-    static constexpr int kMaxSubtitles = 6;
-    static constexpr int kMaxAudioCues = 6;
+    static constexpr int kMaxCamKeys = 16;
+    static constexpr int kMaxActorKeys = 16;
+    static constexpr int kMaxPropKeys = 12;
+    static constexpr int kMaxSubtitles = 10;
+    static constexpr int kMaxAudioCues = 16;
+    static constexpr int kMaxFlashes = 10;
 
     CutsceneCamKey cam_keys_[kMaxCamKeys]{};
     int cam_key_count_ = 0;
     CutsceneActorKey actor_keys_[kMaxActorKeys]{};
     int actor_key_count_ = 0;
+    CutscenePropKey trish_keys_[kMaxPropKeys]{};
+    int trish_key_count_ = 0;
+    CutscenePropKey bike_keys_[kMaxPropKeys]{};
+    int bike_key_count_ = 0;
     CutsceneSubtitle subtitles_[kMaxSubtitles]{};
     int subtitle_count_ = 0;
     CutsceneAudioCue audio_cues_[kMaxAudioCues]{};
     bool cue_fired_[kMaxAudioCues]{};
     int audio_cue_count_ = 0;
+    CutsceneFlashEvent flashes_[kMaxFlashes]{};
+    int flash_count_ = 0;
+
+    // Atores 3D opcionais para cutscenes in-engine (Trish EM28 + Moto EM40)
+    Model trish_model_{};
+    Model bike_model_{};
+    GuRenderer* prop_renderer_ = nullptr;
+    VramPoolMark prop_vram_mark_{};
+    bool prop_vram_marked_ = false;
+
+    Vec3 trish_pos_{};
+    Vec3 trish_rot_{};
+    bool trish_visible_ = false;
+    Vec3 bike_pos_{};
+    Vec3 bike_rot_{};
+    bool bike_visible_ = false;
+    bool lightning_active_ = false;
+    uint32_t active_flash_color_ = 0;
 
     Vec3 cam_eye_{0.0f, 2.0f, 4.0f};
     Vec3 cam_target_{0.0f, 1.0f, 0.0f};

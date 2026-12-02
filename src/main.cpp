@@ -192,7 +192,26 @@ int main() {
         }
     };
 
-    // TITLE (NEW GAME) -> Sparda -> TrishOffice -> MalletArrival -> Mission 1 Card -> R121 Exterior
+    // Carrega o escritorio real R00D.FSD e inicia a cena in-engine Dante vs Trish
+    auto start_office_fight_cutscene = [&]() -> bool {
+        room.release();
+        renderer.restore_vram_texture_pool(room_vram_mark);
+        room.load("assets/rooms/r00d_office/room.cfg", renderer);
+        if (!room.model_loaded()) {
+            room.release();
+            renderer.restore_vram_texture_pool(room_vram_mark);
+            return false;
+        }
+        dante.spawn(room.spawn_pos(), room.spawn_yaw());
+        if (cutscenes.start(dmc::CutsceneId::TrishOfficeFight, audio, &renderer)) {
+            return true;
+        }
+        room.release();
+        renderer.restore_vram_texture_pool(room_vram_mark);
+        return false;
+    };
+
+    // TITLE (NEW GAME) -> Sparda -> TrishOffice -> TrishOfficeFight (R00D) -> MalletArrival -> Mission 1 Card -> R121
     auto start_mission = [&]() {
         current_mission = 1;
         // Libera a geometria 3D da sala antes das cutscenes (RAM/VRAM limpas)
@@ -203,12 +222,15 @@ int main() {
         hitstop.reset();
         if (cutscenes.start(dmc::CutsceneId::SpardaPrologue, audio) ||
             cutscenes.start(dmc::CutsceneId::TrishOffice, audio) ||
+            start_office_fight_cutscene() ||
             cutscenes.start(dmc::CutsceneId::MalletArrival, audio)) {
             menu.set_screen(dmc::AppScreen::Cutscene);
         } else {
             show_mission_card(current_mission);
         }
     };
+
+    int attract_demo_idx = 0;
 
     float elapsed_time = 0.0f;
     int fps_display = 60;
@@ -242,12 +264,25 @@ int main() {
         if (scr == dmc::AppScreen::Cutscene) {
             const dmc::CutsceneId cid = cutscenes.active_id();
             if (!cutscenes.update(dt, pad, dante, audio)) {
-                // Encadeia SpardaPrologue -> TrishOffice -> MalletArrival -> Mission 1 Card
-                if (cid == dmc::CutsceneId::SpardaPrologue &&
+                // Encadeia SpardaPrologue -> TrishOffice -> TrishOfficeFight (R00D) -> MalletArrival -> Mission 1 Card
+                if (cid == dmc::CutsceneId::TitleIntro ||
+                    cid == dmc::CutsceneId::DemoAttract0 ||
+                    cid == dmc::CutsceneId::DemoAttract1) {
+                    menu.open_title();
+                } else if (cid == dmc::CutsceneId::SpardaPrologue &&
                     (cutscenes.start(dmc::CutsceneId::TrishOffice, audio) ||
+                     start_office_fight_cutscene() ||
                      cutscenes.start(dmc::CutsceneId::MalletArrival, audio))) {
                 } else if (cid == dmc::CutsceneId::TrishOffice &&
-                           cutscenes.start(dmc::CutsceneId::MalletArrival, audio)) {
+                           (start_office_fight_cutscene() ||
+                            cutscenes.start(dmc::CutsceneId::MalletArrival, audio))) {
+                } else if (cid == dmc::CutsceneId::TrishOfficeFight) {
+                    // Libera R00D.FSD e restaura VRAM antes de MalletArrival / Mission 1 Card
+                    room.release();
+                    renderer.restore_vram_texture_pool(room_vram_mark);
+                    if (!cutscenes.start(dmc::CutsceneId::MalletArrival, audio)) {
+                        show_mission_card(current_mission);
+                    }
                 } else if (cid == dmc::CutsceneId::SpardaPrologue ||
                            cid == dmc::CutsceneId::TrishOffice ||
                            cid == dmc::CutsceneId::MalletArrival) {
@@ -267,6 +302,25 @@ int main() {
             const dmc::MenuCommand cmd = menu.update(dt, pad, audio);
             if (cmd == dmc::MenuCommand::ExitApp) {
                 break;
+            } else if (cmd == dmc::MenuCommand::PlayTitleIntro) {
+                audio.stop_bgm_stream();
+                if (cutscenes.start(dmc::CutsceneId::TitleIntro, audio)) {
+                    menu.set_screen(dmc::AppScreen::Cutscene);
+                } else {
+                    menu.open_title();
+                }
+            } else if (cmd == dmc::MenuCommand::PlayAttractDemo) {
+                audio.stop_bgm_stream();
+                const dmc::CutsceneId demo_id = (attract_demo_idx == 0)
+                    ? dmc::CutsceneId::DemoAttract0
+                    : dmc::CutsceneId::DemoAttract1;
+                const dmc::CutsceneId alt_id = (attract_demo_idx == 0)
+                    ? dmc::CutsceneId::DemoAttract1
+                    : dmc::CutsceneId::DemoAttract0;
+                attract_demo_idx ^= 1;
+                if (cutscenes.start(demo_id, audio) || cutscenes.start(alt_id, audio)) {
+                    menu.set_screen(dmc::AppScreen::Cutscene);
+                }
             } else if (cmd == dmc::MenuCommand::StartMission) {
                 start_mission();
             } else if (cmd == dmc::MenuCommand::MissionCardDone) {
