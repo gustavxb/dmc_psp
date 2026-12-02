@@ -28,6 +28,10 @@ assets/**/*.dmv
 # Raw ISOs, PS2 game archives and standalone 3D exports
 *.iso
 *.ISO
+*.cso
+*.CSO
+*.zso
+*.ZSO
 *.dmv
 *.wav
 *.WAV

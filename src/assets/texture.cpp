@@ -1,4 +1,5 @@
 #include "assets/texture.hpp"
+#include "core/asset_io.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -10,14 +11,6 @@
 namespace dmc {
 
 namespace {
-
-SceUID open_asset_ro(const char* rel_path) {
-    SceUID fd = sceIoOpen(rel_path, PSP_O_RDONLY, 0);
-    if (fd >= 0) return fd;
-    char full[256];
-    std::snprintf(full, sizeof(full), "host0:/%s", rel_path);
-    return sceIoOpen(full, PSP_O_RDONLY, 0);
-}
 
 bool is_pow2(uint16_t v) {
     return v > 0 && (v & (v - 1u)) == 0;

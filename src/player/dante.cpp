@@ -1,4 +1,5 @@
 #include "player/dante.hpp"
+#include "core/asset_io.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -155,14 +156,6 @@ alignas(16) LineVertex g_slash_arc[8 * 6];
 constexpr int kDtAuraSegments = 12;
 alignas(16) LineVertex g_dt_aura_tris[kDtAuraSegments * 6];
 bool g_vfx_flushed = false;
-
-SceUID open_asset_ro(const char* rel_path) {
-    SceUID fd = sceIoOpen(rel_path, PSP_O_RDONLY, 0);
-    if (fd >= 0) return fd;
-    char full[256];
-    std::snprintf(full, sizeof(full), "host0:/%s", rel_path);
-    return sceIoOpen(full, PSP_O_RDONLY, 0);
-}
 
 } // namespace
 

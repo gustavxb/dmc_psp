@@ -115,6 +115,11 @@ dmc_psp/
      ./dmc_psp.prx
      ```
    - **PPSSPP:** abra `build/EBOOT.PBP` (com `assets/` na mesma pasta e modelo configurado como **PSP-2000/3000**).
+   - **Modo ISO / CSO (arquivo único em `ms0:/ISO/`):**
+     ```bash
+     python3 tools/build_iso.py --cso
+     ```
+     Gera `dist/DMC1_PSP.iso` e `dist/DMC1_PSP.cso` (com `PARAM.SFO` `MEMSIZE=1`, `ICON0`/`PIC1`/`SND0` e leitura nativa via `disc0:/PSP_GAME/USRDIR/`). Copie o `.iso` ou `.cso` para `ms0:/ISO/` no PSP ou abra diretamente no PPSSPP.
 
 ---
 

@@ -1,4 +1,5 @@
 #include "cutscene/cutscene.hpp"
+#include "core/asset_io.hpp"
 
 #include <csetjmp>
 #include <cmath>
@@ -27,14 +28,6 @@ constexpr int kTexStride = 512;
 constexpr int kTexAllocHeight = 274; // 272 + 2 linhas de guarda para GU_LINEAR
 constexpr float kFadeInDur = 0.38f;
 constexpr float kFadeOutDur = 0.34f;
-
-SceUID open_asset_ro(const char* rel_path) {
-    SceUID fd = sceIoOpen(rel_path, PSP_O_RDONLY, 0);
-    if (fd >= 0) return fd;
-    char full[280];
-    std::snprintf(full, sizeof(full), "host0:/%.255s", rel_path);
-    return sceIoOpen(full, PSP_O_RDONLY, 0);
-}
 
 const char* slug_for_cutscene(CutsceneId id) {
     switch (id) {

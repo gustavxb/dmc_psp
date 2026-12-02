@@ -1,4 +1,5 @@
 #include "assets/room.hpp"
+#include "core/asset_io.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -9,14 +10,6 @@
 namespace dmc {
 
 namespace {
-
-SceUID open_asset_ro(const char* rel_path) {
-    SceUID fd = sceIoOpen(rel_path, PSP_O_RDONLY, 0);
-    if (fd >= 0) return fd;
-    char full[256];
-    std::snprintf(full, sizeof(full), "host0:/%s", rel_path);
-    return sceIoOpen(full, PSP_O_RDONLY, 0);
-}
 
 bool point_in_floor_tri(float px, float pz, float ax, float az, float ay,
                         float bx, float bz, float by,
