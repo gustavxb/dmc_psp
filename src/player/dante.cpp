@@ -500,28 +500,57 @@ void Dante::update_skeleton_and_skin(float dt) {
         target[13] = {0.06f, -0.08f, -46.0f * kDeg2Rad - breath * 0.03f};
     }
 
-    // 2) Camada de combate para movimentos especiais + pernas (ossos 20..27) apoiadas no chao
+    // 2) Normalizacao postural de tronco/cabeca (evita dobra de ~59 graus no RUN e cabeca para tras no IDLE)
+    //    + pernas (ossos 19..27) apoiadas no chao
     switch (state_) {
-        case DanteState::Idle:
-            root_bob_y = std::sin(anim_time_ * 2.4f) * 0.01f;
+        case DanteState::Idle: {
+            const float breath = std::sin(anim_time_ * 2.2f);
+            root_bob_y = breath * 0.008f;
+            // Mantem bracos/ombros/maos reais do PL00.PLD[06] (cid=1), com tronco ereto, cabeca nivelada
+            // e balanco de bracos suavizado (respiracao calma sem marchar parado)
+            target[1] = {target[1].x * 0.35f, 0.0f, 0.0f};
+            target[2] = {target[2].x * 0.25f + breath * 0.018f, 0.0f, 0.0f};
+            target[3] = {0.0f, 0.0f, 0.0f};
+            target[4] = {-0.05f - breath * 0.012f, 0.0f, 0.0f};
+            target[6].x *= 0.30f;
+            target[13].x *= 0.30f;
+            target[19] = {0.0f, 0.0f, 0.0f};
             target[20] = {-0.05f,  0.04f,  0.03f};
             target[21] = { 0.07f,  0.00f,  0.00f};
             target[24] = { 0.05f, -0.04f, -0.03f};
             target[25] = { 0.07f,  0.00f,  0.00f};
             break;
+        }
 
         case DanteState::Walk:
         case DanteState::Run: {
             const bool run = (state_ == DanteState::Run);
             const float freq = run ? 11.5f : 7.2f;
-            const float amp  = run ? 0.68f : 0.38f;
+            const float amp  = run ? 0.62f : 0.36f;
             const float s = std::sin(anim_time_ * freq);
             const float c = std::cos(anim_time_ * freq);
-            root_bob_y = std::fabs(c) * (run ? 0.055f : 0.028f);
+            root_bob_y = std::fabs(c) * (run ? 0.045f : 0.024f);
+            if (run) {
+                // cid=3 tem waist.x(~30 deg) + chest.x(~27 deg) = ~57 deg acumulados sobre root=0:
+                // reduz proporcionalmente para inclinacao atletica controlada (~21 deg < 25 deg)
+                // e compensa pescoco/cabeca na mesma proporcao para manter o olhar horizontal.
+                target[1].x *= 0.38f;
+                target[2].x *= 0.38f;
+                target[3].x *= 0.38f;
+                target[4].x *= 0.38f;
+                target[19] = {0.08f, s * 0.06f, 0.0f};
+            } else {
+                // cid=1 (Walk real): tronco ereto (~12 deg) e cabeca nivelada acompanhando a caminhada
+                target[1].x *= 0.55f;
+                target[2].x *= 0.45f;
+                target[3].x *= 0.45f;
+                target[4].x *= 0.45f;
+                target[19] = {0.02f, s * 0.04f, 0.0f};
+            }
             target[20] = {-s * amp, 0.0f, 0.0f};
-            target[21] = {clampf( c * amp * 1.1f + 0.25f, 0.05f, 1.15f), 0.0f, 0.0f};
+            target[21] = {clampf( c * amp * 1.1f + 0.22f, 0.05f, 1.05f), 0.0f, 0.0f};
             target[24] = { s * amp, 0.0f, 0.0f};
-            target[25] = {clampf(-c * amp * 1.1f + 0.25f, 0.05f, 1.15f), 0.0f, 0.0f};
+            target[25] = {clampf(-c * amp * 1.1f + 0.22f, 0.05f, 1.05f), 0.0f, 0.0f};
             break;
         }
 

@@ -1351,8 +1351,8 @@ def extract_dante_and_weapons(dmc_data: str, out_dir: str, preview_dir: str):
     print(f"[DANTE] pl00.pld (sec[0]+sec[2]) -> dante.dmcm + dante.obj ({tris * 3} verts, {tris} tris, {nsub} submeshes, Y=[{bmin[1]:.2f}..{bmax[1]:.2f}m])")
 
     # Clipes reais verificados de PL00.PLD[06]:
-    # [0]=Idle(1), [1]=Walk(45), [2]=Run(3), [3..5]=Combos(131,193,203), [6]=Jump(67), [7]=Dodge(155)
-    clip_map = [1, 45, 3, 131, 193, 203, 67, 155]
+    # [0]=Idle(1), [1]=Walk(1), [2]=Run(3), [3..5]=Combos(131,193,203), [6]=Jump(67), [7]=Dodge(155)
+    clip_map = [1, 1, 3, 131, 193, 203, 67, 155]
     baked_clips = []
     for cid in clip_map:
         frames = decode_ps2_anim_clip(pl, cid, sample_step=2)
