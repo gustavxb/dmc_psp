@@ -331,7 +331,7 @@ void TitleMenu::render_2d(GuRenderer& r,
                           static_cast<unsigned>(s.dante_tris),
                           static_cast<unsigned>(s.room_tris));
             font::draw_text_centered(r, mem_line, cx, 204.0f, 1.3f, rgba8(150, 225, 245, 240));
-            font::draw_text_centered(r, "TRIANGLE: RELOAD FROM HOST0   O/X: BACK", cx, 244.0f, 1.3f,
+            font::draw_text_centered(r, "TRIANGLE: RELOAD ASSETS   O/X: BACK", cx, 244.0f, 1.3f,
                                      rgba8(255, 215, 130, 240));
             break;
         }

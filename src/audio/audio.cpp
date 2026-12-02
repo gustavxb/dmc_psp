@@ -31,11 +31,11 @@ inline int16_t soft_limit_s16(int32_t v) {
 }
 
 SceUID open_asset_ro(const char* rel_path) {
+    SceUID fd = sceIoOpen(rel_path, PSP_O_RDONLY, 0);
+    if (fd >= 0) return fd;
     char full[256];
     std::snprintf(full, sizeof(full), "host0:/%s", rel_path);
-    SceUID fd = sceIoOpen(full, PSP_O_RDONLY, 0);
-    if (fd >= 0) return fd;
-    return sceIoOpen(rel_path, PSP_O_RDONLY, 0);
+    return sceIoOpen(full, PSP_O_RDONLY, 0);
 }
 
 uint16_t read_u16(const uint8_t* p) {

@@ -5,6 +5,10 @@
 - **RAM Principal (64 MB desbloqueados):** `PSP_HEAP_SIZE_KB(-1024)` em [main.cpp](src/main.cpp) combinado com `MEMSIZE 1` no `PARAM.SFO` ([CMakeLists.txt](CMakeLists.txt)).
 - **Pool Estrito de 2 MB de VRAM (`eDRAM`):** gerenciado via `GuRenderer` com `VramPoolMark` e `restore_vram_texture_pool()`, liberando 100% da sala anterior antes de cutscenes ou trocas de sala, mantendo telas fullscreen (cards de missão, splash, *Mission Clear* e *Game Over*) e buffers FMV inteiramente na RAM de 64 MB (**0 bytes de VRAM**).
 - **Controles Independentes do Botão `START`:** todas as telas, menus, cutscenes, cards de missão, portas e coleta de itens avançam/pulam/confirmam com **`X`** ou **`O`**; durante o gameplay e *Dante Showcase*, **`SELECT`** abre o menu de pausa e **`L1 + SELECT`** alterna a telemetria/zoom (com `START` mantido apenas como alias secundário).
+- **Modo Standalone 100% no Memory Stick (`dist/DMC1_PSP/`):**
+  - Todas as funções `open_asset_ro` em `src/` abrem caminhos relativos (`assets/...`) **primeiro** (direto de `ms0:/PSP/GAME/DMC1_PSP/`), usando `host0:/` apenas como fallback para PSPLink USB.
+  - Artes XMB oficiais embutidas no `EBOOT.PBP` via `CMakeLists.txt` (`TITLE "Devil May Cry"`, `MEMSIZE 1`): `assets/xmb/ICON0.PNG` (**144×80 RGBA**) e `assets/xmb/PIC1.PNG` (**480×272 RGBA**), gerenciáveis por `tools/prepare_xmb_and_dist.py` (respeitando substituições manuais em `assets/xmb/`).
+  - Pacote pronto para cópia em `dist/DMC1_PSP/` (`EBOOT.PBP` + `assets/` enxuta, sem `iso_raw/`, `extracted_preview/` ou arquivos temporários), com `dist/` bloqueado no `.gitignore`.
 
 ---
 

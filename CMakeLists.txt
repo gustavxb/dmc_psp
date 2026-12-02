@@ -58,12 +58,22 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
 
 # MEMSIZE=1 habilita o modo 64 MB no PARAM.SFO para PSP-3001 + ARK-4
 # BUILD_PRX gera dmc_psp.prx (para PSPLink USB) e empacota o PRX no EBOOT.PBP
+# ICON0.PNG (144x80) e PIC1.PNG (480x272) embutidos para exibicao oficial no menu XMB
+set(DMC_XMB_ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/xmb/ICON0.PNG")
+set(DMC_XMB_PIC1 "${CMAKE_CURRENT_SOURCE_DIR}/assets/xmb/PIC1.PNG")
+if(NOT EXISTS "${DMC_XMB_ICON}")
+    set(DMC_XMB_ICON NULL)
+endif()
+if(NOT EXISTS "${DMC_XMB_PIC1}")
+    set(DMC_XMB_PIC1 NULL)
+endif()
+
 create_pbp_file(
     TARGET ${PROJECT_NAME}
-    ICON_PATH NULL
-    BACKGROUND_PATH NULL
+    ICON_PATH "${DMC_XMB_ICON}"
+    BACKGROUND_PATH "${DMC_XMB_PIC1}"
     PREVIEW_PATH NULL
-    TITLE "Devil May Cry PSP"
+    TITLE "Devil May Cry"
     VERSION "01.00"
     MEMSIZE 1
     BUILD_PRX

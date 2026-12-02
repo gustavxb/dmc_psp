@@ -13,11 +13,11 @@ namespace dmc {
 namespace {
 
 int open_asset_ro(const char* rel_path) {
+    int fd = sceIoOpen(rel_path, PSP_O_RDONLY, 0);
+    if (fd >= 0) return fd;
     char full[280];
     std::snprintf(full, sizeof(full), "host0:/%.255s", rel_path);
-    int fd = sceIoOpen(full, PSP_O_RDONLY, 0);
-    if (fd >= 0) return fd;
-    return sceIoOpen(rel_path, PSP_O_RDONLY, 0);
+    return sceIoOpen(full, PSP_O_RDONLY, 0);
 }
 
 uint16_t read_u16_le(const uint8_t* p) {
