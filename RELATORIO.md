@@ -7,7 +7,7 @@
 - **Controles Independentes do Botão `START`:** todas as telas, menus, cutscenes, cards de missão, portas e coleta de itens avançam/pulam/confirmam com **`X`** ou **`O`**; durante o gameplay e *Dante Showcase*, **`SELECT`** abre o menu de pausa e **`L1 + SELECT`** alterna a telemetria/zoom (com `START` mantido apenas como alias secundário).
 - **Modo Standalone 100% no Memory Stick (`dist/DMC1_PSP/`):**
   - Todas as funções `open_asset_ro` em `src/` abrem caminhos relativos (`assets/...`) **primeiro** (direto de `ms0:/PSP/GAME/DMC1_PSP/`), usando `host0:/` apenas como fallback para PSPLink USB.
-  - Artes XMB oficiais embutidas no `EBOOT.PBP` via `CMakeLists.txt` (`TITLE "Devil May Cry"`, `MEMSIZE 1`): `assets/xmb/ICON0.PNG` (**144×80 RGBA**) e `assets/xmb/PIC1.PNG` (**480×272 RGBA**), gerenciáveis por `tools/prepare_xmb_and_dist.py` (respeitando substituições manuais em `assets/xmb/`).
+  - Artes e música XMB oficiais embutidas no `EBOOT.PBP` via `CMakeLists.txt` (`TITLE "Devil May Cry"`, `MEMSIZE 1`): `assets/xmb/ICON0.PNG` (**144×80 RGBA**, slot `[1]`), `assets/xmb/PIC1.PNG` (**480×272 RGBA**, slot `[4]`) e `assets/xmb/SND0.AT3` (**ATRAC3 LP2 132 kbps RIFF/WAVE `0x0270` 44.1 kHz estéreo, `452.70 KB` < 500 KB**, trecho de `28.0s` do tema de combate `BATTLE.XAG` com fade-in/out suave, slot `[5]`), gerenciáveis por `tools/prepare_xmb_and_dist.py` (com suporte automático a `assets/xmb/custom_xmb_music.mp3` ou `.wav` para troca futura).
   - Pacote pronto para cópia em `dist/DMC1_PSP/` (`EBOOT.PBP` + `assets/` enxuta, sem `iso_raw/`, `extracted_preview/` ou arquivos temporários), com `dist/` bloqueado no `.gitignore`.
 
 ---

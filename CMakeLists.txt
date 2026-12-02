@@ -58,14 +58,18 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
 
 # MEMSIZE=1 habilita o modo 64 MB no PARAM.SFO para PSP-3001 + ARK-4
 # BUILD_PRX gera dmc_psp.prx (para PSPLink USB) e empacota o PRX no EBOOT.PBP
-# ICON0.PNG (144x80) e PIC1.PNG (480x272) embutidos para exibicao oficial no menu XMB
+# ICON0.PNG (144x80), PIC1.PNG (480x272) e SND0.AT3 (ATRAC3 WAV <500KB) embutidos para o menu XMB
 set(DMC_XMB_ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/xmb/ICON0.PNG")
 set(DMC_XMB_PIC1 "${CMAKE_CURRENT_SOURCE_DIR}/assets/xmb/PIC1.PNG")
+set(DMC_XMB_SND0 "${CMAKE_CURRENT_SOURCE_DIR}/assets/xmb/SND0.AT3")
 if(NOT EXISTS "${DMC_XMB_ICON}")
     set(DMC_XMB_ICON NULL)
 endif()
 if(NOT EXISTS "${DMC_XMB_PIC1}")
     set(DMC_XMB_PIC1 NULL)
+endif()
+if(NOT EXISTS "${DMC_XMB_SND0}")
+    set(DMC_XMB_SND0 NULL)
 endif()
 
 create_pbp_file(
@@ -73,6 +77,7 @@ create_pbp_file(
     ICON_PATH "${DMC_XMB_ICON}"
     BACKGROUND_PATH "${DMC_XMB_PIC1}"
     PREVIEW_PATH NULL
+    MUSIC_PATH "${DMC_XMB_SND0}"
     TITLE "Devil May Cry"
     VERSION "01.00"
     MEMSIZE 1
