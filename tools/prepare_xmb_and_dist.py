@@ -91,23 +91,24 @@ def default_iso_source() -> str:
     )
 
 
-def render_xmb_png(ffmpeg_bin: str, src: str, dst: str, w: int, h: int, cover: bool):
+def render_xmb_png(ffmpeg_bin: str, src: str, dst: str, w: int, h: int, cover: bool, opaque_rgb: bool = False):
     os.makedirs(os.path.dirname(dst), exist_ok=True)
+    pix = "rgb24" if opaque_rgb else "rgba"
     if cover:
         vf = (
             f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,"
-            f"crop={w}:{h},format=rgba"
+            f"crop={w}:{h},format={pix}"
         )
     else:
         vf = (
             f"scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos,"
-            f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,format=rgba"
+            f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,format={pix}"
         )
     subprocess.run(
         [ffmpeg_bin, "-y", "-v", "error", "-i", src, "-vf", vf, "-frames:v", "1", dst],
         check=True,
     )
-    print(f"[XMB]   {os.path.basename(src)} -> {os.path.relpath(dst, ROOT)} ({w}x{h} PNG RGBA, {os.path.getsize(dst)//1024} KB)")
+    print(f"[XMB]   {os.path.basename(src)} -> {os.path.relpath(dst, ROOT)} ({w}x{h} PNG {pix.upper()}, {os.path.getsize(dst)//1024} KB)")
 
 
 def ensure_xmb_assets(icon_src: str = "", pic1_src: str = "", music_src: str = "", force: bool = False):
@@ -122,7 +123,7 @@ def ensure_xmb_assets(icon_src: str = "", pic1_src: str = "", music_src: str = "
 
     if force or not os.path.exists(PIC1_PATH):
         src = pic1_src or default_iso_source()
-        render_xmb_png(ffmpeg_bin, src, PIC1_PATH, 480, 272, cover=False)
+        render_xmb_png(ffmpeg_bin, src, PIC1_PATH, 480, 272, cover=False, opaque_rgb=True)
     else:
         print(f"[XMB]   Mantendo customizado existente: {os.path.relpath(PIC1_PATH, ROOT)}")
 
